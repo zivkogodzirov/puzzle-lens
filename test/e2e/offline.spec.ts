@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { test, expect, gotoScreen } from './fixtures';
 import { showHud } from './live-helpers';
@@ -40,6 +41,12 @@ async function expectNetworkOff(page: Page): Promise<void> {
 test.describe('offline', () => {
   test.afterEach(async ({ context }) => {
     await context.setOffline(false);
+  });
+
+  // Without it GitHub Pages leaves out the files whose names start with "_": the install of a new version then fails, and a phone that
+  // has the app keeps its old one without a word (M10 parts 1 to 3; found 2026-12-22). `npm run check:live` looks at the live site.
+  test('the build tells GitHub Pages to serve every file', () => {
+    expect(existsSync(new URL('../../dist/.nojekyll', import.meta.url))).toBe(true);
   });
 
   test('after the first visit, the app opens with no network', async ({ page, context }) => {

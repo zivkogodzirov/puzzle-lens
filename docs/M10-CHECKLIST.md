@@ -2,6 +2,14 @@
 
 The steps for the newest part are also inside the app: tap the round **🧪** button at the top right of any screen.
 
+## First: get the new version
+
+M10 has very likely not reached your iPhone until now. Since part 1 one small file was missing on the website (my mistake), and an iPhone that already had the app stayed on M9 part 6 without saying so. That is fixed (2026-12-22).
+
+1. On Wi-Fi, open the app and leave it open for about 15 seconds. When the banner **"A new version of Puzzle Lens is ready"** shows, tap **Reload**.
+2. No banner? Close the app completely (swipe it up and away), open it again and wait again.
+3. Open **Settings**: the version there must no longer end in **700d392** (that is M9 part 6). If it still does, send me a screenshot of that page.
+
 ## Part 4: a second look by the edges
 
 **New:** the app looks at each photo a second time, by edges instead of colours (your idea: the table is one colour, so skip it). Everything smooth that belongs to the table is joined up, however the lamp lights it. What is left with an edge all round it, about as big as a piece, is a piece.

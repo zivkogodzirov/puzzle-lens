@@ -14,6 +14,7 @@
     "test:leak": "vitest run --project leak",
     "test:e2e": "playwright test",
     "test:all": "npm run typecheck && npm test && npm run test:leak && npm run build && npm run test:e2e",
+    "check:live": "node scripts/check-live.mjs",
     "icons": "node scripts/make-icons.mjs"
   },
   "dependencies": {
