@@ -29,6 +29,16 @@ describe('flagPartOutlines', () => {
   });
 });
 
+describe('flagPartOutlines and pieces found by their edges alone (M10 part 4)', () => {
+  it('leaves them out of the median, but marks a small one', () => {
+    const whole = Array.from({ length: 10 }, (_, i) => piece(280 + 4 * i));
+    const wide = Array.from({ length: 14 }, () => ({ ...piece(470), byEdge: true }));
+    // 200 is well over 0.6 × 298, and under 0.6 × 470.
+    const out = flagPartOutlines([...whole, ...wide, piece(200), { ...piece(100), byEdge: true }]);
+    expect(out.filter((p) => p.flags.part).map((p) => p.areaMm2)).toEqual([100]);
+  });
+});
+
 describe('readPiece of an outline found only in part', () => {
   it('keeps the picture, reads no sides', () => {
     const w = 120;

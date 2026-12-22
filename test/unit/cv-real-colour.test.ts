@@ -1,6 +1,6 @@
 /**
  * The learned colour transform (M8 part 1) on the owner's real pieces (test/fixtures/real, kept
- * out of git; skipped when missing): the 19 real pieces of IMG_9276 whose true spots are known
+ * out of git; skipped when missing): the 21 real pieces of IMG_9276, whose true spots are known
  * (test/helpers/realKiss.ts), placed on the WHOLE box picture (as for a fresh puzzle).
  *
  * - now: the one-time per-channel colour match (the pieces' Lab mean and spread → the picture's);

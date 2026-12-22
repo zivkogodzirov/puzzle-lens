@@ -160,6 +160,33 @@ describe('scanning again without a stale scale hint', () => {
     expect(r.timings.retriedNoHint).toBe(1);
   });
 
+  it('pieces found by their edges alone do not count as clean (M10 part 4: at a wrong scale there are some too)', () => {
+    const byEdges = () => {
+      const r = result({ clean: 4, clumps: 5, tag: 'hinted' });
+      return { ...r, pieces: [...r.pieces, ...Array.from({ length: 6 }, () => ({ ...piece(), byEdge: true }))] };
+    };
+    mocks.scan = [byEdges, () => result({ clean: 27, tag: 'plain' })];
+    const { r } = scanFreePixels(cv, rgba, { ...base, scaleHint: stale });
+    expect(mocks.calls).toHaveLength(2);
+    expect(tags(r)).toEqual(['tag.plain']);
+  });
+
+  it('…unless the scale was measured from them: a photo of pale pieces only is not scanned again', () => {
+    const pale = (): ScanMarkerlessResult => ({
+      ...result({ clean: 0 }),
+      paleScale: true,
+      pieces: Array.from({ length: 12 }, () => ({ ...piece(), byEdge: true })),
+    });
+    for (const scaleHint of [stale, null]) {
+      mocks.scan = [pale];
+      mocks.calls = [];
+      const { r } = scanFreePixels(cv, rgba, { ...base, scaleHint });
+      expect(mocks.calls).toHaveLength(1);
+      expect(r.pieces).toHaveLength(12);
+      expect(r.timings.retriedOtherZoom ?? r.timings.retriedNoHint).toBeUndefined();
+    }
+  });
+
   it('a hinted photo that is not placed but measured its scale (5 or more clean pieces) is not scanned again without the hint', () => {
     // Usually a good hint on a photo that doesn't match: scanning again gave the same answer at
     // 1.4–2× the time (check 2026-11-10). Only the other zoom is tried, as before.

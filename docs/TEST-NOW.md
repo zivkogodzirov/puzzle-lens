@@ -1,7 +1,10 @@
-# M10, part 3: pieces in the lamp's shiny spot (and M10 parts 1–2, M9 parts 1–6, M8 parts 1, 3 and 4, M7, M6, M5, still to check)
+# M10, part 4: a second look by the edges (and M10 parts 1–3, M9 parts 1–6, M8 parts 1, 3 and 4, M7, M6, M5, still to check)
 
-**New in M10 part 3:** pieces lying **in or at the edge of your lamp's shiny spot** are found. On your cream table the shine looks, pixel by pixel, exactly like a white piece (a little brighter, almost colourless), so the app used to read the whole spot as faint print and lump the pieces in it into one big "object". Now a bright area much bigger than a piece, with soft edges and open table around it, is shine and counts as table; pieces in it stand on their own, and white pieces at its edge still get the white-piece test. Hand-counted: IMG_9375 105 → 108, IMG_9377 104 → 107 (the 2 dark pieces in the spot), IMG_9383 100 → 101; your older photos are unchanged.
+**New in M10 part 4:** a **second look by the edges**, from your idea to skip the table because it is one colour. The app joins up everything smooth that belongs to your table, however your lamp lights it. What is left with an edge all round it, about as big as a piece, is a piece. It finds the **pinkish-white pieces** that have almost the table's colour, the pieces **inside the lamp's shiny spot** and those **in a shadow**, it reads a photo of **nothing but sky pieces** at the right size, and it leaves out most of the print on the puzzle box. I counted every piece on all 11 of your skyline photos by hand (1,316 pieces): outlined one by one **1,145 → 1,294**, missed **150 → 6**, false outlines on the table 3 → 0. Your 11 older counted photos lost nothing. A photo of the skyline pieces takes half a second to a second longer to read (measured on the Mac); photos of *The Kiss* pieces take as long as before.
 
+**Two things I got wrong before:** part 3 did not fix the shiny spot on all your photos, as I had said. On three of them (IMG_9378, 9379 and 9381) it still hid 8 to 14 pieces, and the 4 white pieces at its edge on IMG_9375 were still missed. This part finds them. I had also marked 8 wrong points when I counted your older photos (two on one piece, or on bare table); they are corrected.
+
+**New in M10 part 3:** the first step for pieces lying **in or at the edge of your lamp's shiny spot**. On your cream table the shine looks, pixel by pixel, exactly like a white piece (a little brighter, almost colourless), so the app used to read the whole spot as faint print and lump the pieces in it into one big "object". Now a bright area much bigger than a piece, with soft edges and open table around it, is shine and counts as table. Hand-counted: IMG_9375 105 → 108, IMG_9377 104 → 107 (the 2 dark pieces in the spot), IMG_9383 100 → 101.
 
 **New in M10 part 2:** the app now finds **white and very pale pieces on your cream table**. They are only a little brighter than the table and almost colourless, so the app used to take them for lamp shine and drop them. Now a piece-sized patch that is a little brighter than the table, stands on its own and ends in a sharp edge counts as a piece; real lamp shine fades out softly and is bigger than a piece. Measured on 4 of your skyline photos where every piece was counted by hand (about 120 each), pieces outlined one by one: **78 → 105, 77 → 104, 93 → 112, 83 → 100**. Your 11 older counted photos come out exactly as before.
 
@@ -37,18 +40,15 @@ These steps are for version **{version}** (Settings shows the version).
 1. If a banner says a new version is ready, tap **Reload** first, then open this 🧪 Test tab again.
 2. Lay your leftover pieces on the table, then open *The Kiss* → **Scan pieces** → take an **overview photo** (the live view compares the camera with your newest scan photo, so the pieces must still lie where they were photographed). The pieces under **Pieces** should show their spots among your holes, as in M4.
 
-## M10 part 3: pieces in the lamp's shiny spot
-1. Lay a few pieces (dark ones and white ones) **inside and at the edge of the shiny spot** your lamp makes on the table, and others elsewhere. Take one photo from straight above.
-2. Tap **See photo**: the pieces in the shiny spot should have their own outlines, and the shiny spot itself **none**.
-3. Is "Found about N pieces" close to what you laid out? Send a screenshot of any piece in the shine still without an outline.
-4. Known gap: a **white or very pale piece lying right in the middle** of the shiny spot is still missed; pieces at its edge and dark pieces in it are found.
-
-## M10 part 2: white pieces on your cream table
-1. Spread about 50 pieces of the skyline puzzle on your cream table, **including plenty of white sky pieces**, a little apart. Take one photo from straight above (as in your photo IMG_9380).
-2. The card should say **"Found about N pieces"**: is N close to how many you laid out? Before this change about a third of the white pieces were missed.
-3. Tap **See photo**. The white pieces should have outlines (most of them solid; a pale one may be dashed with a ? sign).
-4. If your lamp makes a bright shiny spot on the table, check that the spot itself has **no outline**. Pieces lying right inside the shiny spot can still be missed: move them out of it, or move the lamp.
-5. Send me a screenshot of any white piece that still has no outline.
+## M10 parts 2, 3 and 4: pale pieces, the shiny spot, shadows, the box
+These steps replace the ones for parts 2 and 3.
+1. Spread about 50 pieces of the skyline puzzle on your cream table, a little apart, **with plenty of white and pinkish sky pieces**. Put a few **in the shiny spot** your lamp makes, and a few **in a soft shadow** (the edge of your own shadow, for example). Lay the puzzle box next to them.
+2. Take one photo from straight above. The card says **"Found about N pieces"**. Is N the number you laid out, or within one or two of it?
+3. Tap **See photo**. Every piece should have an outline of its own. The bare table, the shiny spot and the shadows should have **none**.
+4. Look at the box in the same photo. Its print should have almost no outlines (one or two can still be there). If you put some pieces **in the box's lid**, most of them should have outlines.
+5. Take a photo of **sky pieces only** (10 or more white and pinkish ones, nothing dark on the table). Is N right there too?
+6. Take a photo of some *The Kiss* pieces too. Are they found as well as before?
+7. Send me a screenshot of any piece without an outline, or any outline without a piece.
 
 ## M10 part 1: better piece finding
 ### Touching pieces

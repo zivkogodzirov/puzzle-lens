@@ -2,10 +2,12 @@
  * A lamp's shine on the cream table (M10 part 3, SEG.shine). On the owner's table a lamp's reflection
  * shows as a broad, slightly brighter, bluer-white patch with the surface's texture in it; the per-pixel
  * test reads it as faint print, and it swallowed the pieces lying in it into one big "object" (2 dark
- * pieces on IMG_9377, 4 white ones at the rim on IMG_9375). A drawn cream table with such a patch
- * (soft, no edge), 2 dark pieces inside it and 12 elsewhere: with the rule every piece is found and
- * nothing else (no piece on the bare shine, no object); without it the 2 are lost. A hot middle far
- * off the table's colour (IMG_9263) is shine too, not a piece or an object. Several noise seeds. The owner's own photos are measured in cv-real-counts.test.ts.
+ * pieces on IMG_9377). A drawn cream table with such a patch (soft, no edge), 2 dark pieces inside it
+ * and 12 elsewhere: with the rule every piece is found and nothing else (no piece on the bare shine,
+ * no object); without it, and without the second look (M10 part 4, which opens such an "object" too:
+ * cv-surfaces.test.ts), the 2 are lost. A hot middle far off the table's colour (IMG_9263) is shine
+ * too, not a piece or an object. Several noise seeds. The owner's own photos are measured in
+ * cv-real-counts.test.ts.
  */
 import { describe, expect, it } from 'vitest';
 import { findPieces, SEG } from '../../src/cv/pieceFinder';
@@ -103,7 +105,7 @@ function centre(o: number[]): [number, number] {
 describe("a lamp's shine on the cream table (SEG.shine)", () => {
   it('finds the pieces lying in the shine, and nothing else; without the rule they are lost', async () => {
     const cv = await getCv();
-    const was = SEG.shine;
+    const was = { shine: SEG.shine, secondLook: SEG.secondLook };
     for (const seed of [7, 2, 3, 9]) {
       const { img, inShine, elsewhere } = drawTable(seed);
       const found = (res: ReturnType<typeof find>, [x, y]: [number, number]) =>
@@ -113,12 +115,12 @@ describe("a lamp's shine on the cream table (SEG.shine)", () => {
       for (const c of elsewhere) expect(found(on, c), `seed ${seed}: piece at ${c.join(',')}`).toBe(true);
       expect(on.pieces.length, `seed ${seed}: pieces (nothing on the bare shine)`).toBe(inShine.length + elsewhere.length);
       expect(on.regions.length, `seed ${seed}: objects`).toBe(0);
-      (SEG as { shine: boolean }).shine = false;
       let off: ReturnType<typeof find>;
       try {
+        Object.assign(SEG, { shine: false, secondLook: false });
         off = find(cv, img);
       } finally {
-        (SEG as { shine: boolean }).shine = was;
+        Object.assign(SEG, was);
       }
       expect(inShine.filter((c) => found(off, c)).length, `seed ${seed}: pieces in the shine found without the rule`).toBe(0);
     }

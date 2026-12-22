@@ -1,7 +1,7 @@
 /**
  * Which pieces join (M6) on the owner's real pieces (test/fixtures/real, kept out of git; skipped
  * when missing): the 21 pieces of IMG_9276, whose true spots among the 21 holes of IMG_9280 are
- * known (test/helpers/realKiss.ts), give 24 true joins.
+ * known (test/helpers/realKiss.ts), give 28 true joins (24 until M10 part 4 found the last two pieces).
  *
  * 1. The go/no-go (RESEARCH §11): where each side's true partner ranks among all candidate sides by
  *    shape alone, by the colours along the seam, and by both. Measured 2026-11-09: shape top-1 0 of
@@ -264,9 +264,9 @@ it.skipIf(!HAS_KISS)(
       `2×2 squares: ${blocks.length} (${blocks.map((b) => `#${b.ids.join('/#')} at col ${b.col + 1} row ${b.row + 1}, ${Math.round(b.p * 100)} %`).join('; ')}); ` +
         `pairs confirmed by a square ${confOk} of ${conf.size} right; health ${health.mean.toFixed(2)} candidates within 2× of the best (${health.sides} sides)`,
     );
-    // As measured 2026-11-09 (no worse): every pair at ≥ 50 % right, every square right, most sides' true partner first.
+    // As measured (no worse): every pair at ≥ 50 % right (18 on 2026-12-22), every square right, most sides' true partner first (77 %).
     expect(out['ok0.5']).toBe(out['n0.5']);
-    expect(out['n0.5']).toBeGreaterThanOrEqual(12);
+    expect(out['n0.5']).toBeGreaterThanOrEqual(16);
     expect(blocks.length).toBeGreaterThanOrEqual(3);
     expect(confOk).toBe(conf.size);
     expect(boxRanks.filter((r) => r === 1).length / boxRanks.length).toBeGreaterThanOrEqual(0.7);

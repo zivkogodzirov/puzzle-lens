@@ -23,8 +23,52 @@ for (const r of [6, 7]) for (let c = 16; c <= 19; c++) HOLES.push([c, r]);
 for (let c = 16; c <= 18; c++) HOLES.push([c, 8]);
 
 /**
- * Truth from M4 (piece # in scan order of IMG_9276 → its spot), worked out from knob shapes and the
- * finished puzzle. #9 and #18 look alike and fit either spot; #1 and #19 aren't pieces.
+ * Where each numbered piece lies on IMG_9276 (px at 4032 on the longer side, the mean of its outline's points). #1 to #21 are
+ * the scan order of M4 (#1 and #19 aren't pieces: something at the table's far side and a soft reflection by the coin). A piece
+ * is known by its place, not by its turn in the scan, so a false outline more or less doesn't renumber the rest (M10 part 4:
+ * #19 is no longer found, and #22 and #23, missed before at the photo's full size, are).
+ */
+const PLACE: Record<number, Vec2> = {
+  1: [1772, 632],
+  2: [1032, 1492],
+  3: [614, 1501],
+  4: [1331, 1724],
+  5: [433, 1745],
+  6: [732, 1902],
+  7: [1059, 1894],
+  8: [1361, 2089],
+  9: [321, 2120],
+  10: [1821, 2158],
+  11: [735, 2236],
+  12: [1580, 2358],
+  13: [467, 2458],
+  14: [1201, 2551],
+  15: [819, 2724],
+  16: [402, 2807],
+  17: [1167, 2884],
+  18: [1461, 2918],
+  19: [2122, 2911],
+  20: [690, 3120],
+  21: [1105, 3261],
+  22: [1559, 1860],
+  23: [1078, 2199],
+};
+/** The number of the piece an outline of IMG_9276 belongs to (photo px, at any size of the photo); null when none lies there. */
+export function kissNumber(outline: number[], photo: { width: number; height: number }): number | null {
+  const s = 4032 / Math.max(photo.width, photo.height);
+  let x = 0;
+  let y = 0;
+  for (let i = 0; i < outline.length; i += 2) {
+    x += (2 * s * outline[i]!) / outline.length;
+    y += (2 * s * outline[i + 1]!) / outline.length;
+  }
+  for (const [k, [px, py]] of Object.entries(PLACE)) if (Math.hypot(px - x, py - y) < 60) return Number(k);
+  return null;
+}
+
+/**
+ * Truth from M4 (piece # → its spot), worked out from knob shapes and the finished puzzle. #9 and #18 look alike and fit
+ * either spot.
  */
 export const TRUTH: Record<number, [number, number]> = {
   2: [16, 7],
@@ -46,6 +90,9 @@ export const TRUTH: Record<number, [number, number]> = {
   18: [23, 1],
   20: [24, 0],
   21: [17, 6],
+  // The last two holes (M10 part 4): #23 has the flat side the top row needs, #22 has none.
+  22: [19, 6],
+  23: [23, 0],
 };
 /** Pieces that can swap spots. */
 export const ALIKE: Array<[number, number]> = [[9, 18]];
@@ -53,7 +100,7 @@ export const ALIKE: Array<[number, number]> = [[9, 18]];
 export const HAS_KISS = ['shot-9294.jpeg', 'IMG_9280.jpeg', 'IMG_9276.jpeg'].every((f) => existsSync(REAL_DIR + f));
 
 export interface KissPiece {
-  /** Scan order, from 1. */
+  /** Its number (see PLACE); an outline where no numbered piece lies gets one from 101 up. */
   k: number;
   rd: ShapeRead;
   patch: PiecePatch;
@@ -106,7 +153,7 @@ export async function loadKiss(cv: Cv): Promise<Kiss> {
     );
     if (!patch) continue;
     pieces.push({
-      k: pieces.length + 1,
+      k: kissNumber(p.outlineImg, img) ?? 101 + pieces.length,
       rd,
       patch,
       flats: rd.sides.map((s) => s.kind === 'flat'),

@@ -41,6 +41,8 @@
  */
 import { cvGuard, type Cv } from './loadCv';
 import { withScope, type CvScope } from './scope';
+import { readShape, READ_OK } from './shapeRead';
+import { closedAreas, markBuilt, near, pieceSurfaces, plainThings, smoothTable, softShare, SURF, tableFlow, type SmoothTable } from './surfaces';
 import type { PixelBuffer } from './frameAnalyser';
 import {
   DETECT_PX_PER_MM,
@@ -49,6 +51,8 @@ import {
   estimateField,
   fieldRow,
   fillPolygons,
+  inPoly,
+  polygonBox,
   rgbToLab,
   shrinkRgb,
   sortingAreaMm,
@@ -88,6 +92,11 @@ export interface FoundPiece {
   // M10 split: where a piece cut from touching pieces was cut.
   /** Only on pieces cut apart (flags.split): points along the cut, photo px (flat x, y). */
   cutImg?: number[];
+  /**
+   * Found by the second look (SEG.secondLook). Its outline follows the dark cut line where the print
+   * can't be told from the table, so the size of a piece is not measured from it (src/cv/splitClumps.ts).
+   */
+  byEdge?: boolean;
 }
 
 /** Glare mask at detection resolution: pixel (x, y) ↔ photo ((x + 0.5)·factor − 0.5, …). */
@@ -118,6 +127,8 @@ export interface FindResult {
   glareShare: number;
   glareMaskImg?: GlareMask;
   timings: Record<string, number>;
+  /** With `secondLater`: the same result after the second look. Holds the photo's masks: call it once, then drop it. */
+  second?: () => { pieces: FoundPiece[]; regions: FoundRegion[] };
 }
 
 export interface FindOptions {
@@ -136,6 +147,11 @@ export interface FindOptions {
   pieceAreaMm2?: number;
   /** Return the glare mask (default true). */
   withGlareMask?: boolean;
+  /**
+   * Leave the second look (SEG.secondLook) to the caller, as `FindResult.second`: at a scale that is
+   * only a guess it finds "pieces" inside pieces, and the scan would trust that scale (IMG_9277).
+   */
+  secondLater?: boolean;
   /** Tests/tuning only: filled with intermediate images (class map, masks, field). */
   debug?: Record<string, unknown>;
 }
@@ -349,7 +365,7 @@ export const SEG = {
    * field follows a lamp's reflection only in part, so its middle reads a ≈ 1.06 and c ≈ 0.06
    * against the field, exactly like a white piece (measured on IMG_9375/9377), and it is classed
    * faint print: it joined the pieces in and at it into one big blob, reported as an object (2 dark
-   * pieces lost on IMG_9377, 4 white ones at the rim on IMG_9375). A bright area (as for whiteStep)
+   * pieces lost on IMG_9377). A bright area (as for whiteStep)
    * of `shineMinArea`–`shineMaxArea` pieces (the owner's shine spots: 15–24; smaller bright areas at
    * a table's edge are not shine, IMG_9224), not touching a marker card (the only `ignore` this early:
    * the table's own edge is not known yet), at least `shineFaintS` faint print, whose body (closed by
@@ -363,8 +379,9 @@ export const SEG = {
    * the table in its enclosed holes (a reflection's hot middle, far off the table's colour: IMG_9263).
    * Dark pieces in it stay. With `shineParts`, each part sticking out of the body gets the
    * white-step test on its own outer border (ring outside the shine ≥ `shinePartRing` of the whole
-   * ring): white pieces at the shine's rim. Not found: a white or pastel piece lying wholly inside the
-   * shine (it was lost before too, inside the "object"). Tray lids pass these tests too
+   * ring): white pieces at the shine's rim. Not found here, but by the second look (secondLook): a white
+   * or pastel piece lying wholly inside the shine, 4 white ones at its rim on IMG_9375, and the pieces in
+   * a shine that these tests don't recognise (IMG_9378, 9379, 9381). Tray lids pass these tests too
    * (their white bottom); they have no pieces in them on the owner's photos. As GLARE the shine now
    * counts towards the glare share (the "glare covers part of the table" advice, with markers only)
    * and flags pieces in or beside it as glare (score × 0.7); none of the owner's counts changed.
@@ -382,6 +399,64 @@ export const SEG = {
   shineFree: 0.3,
   shinePartRing: 0.35,
   shineFreeMin: 6,
+  /**
+   * Second look (M10 part 4, src/cv/surfaces.ts): on a smooth one-colour table the edges alone tell the table from a piece of the
+   * same colour, so the pieces the colour test missed are found by the edge all round them. Only where the smooth area that holds
+   * the table covers at least `smoothShare` of the table-coloured pixels: 0.42–0.91 on the owner's smooth tables, ≤ 0.09 on a
+   * grainy box lid.
+   */
+  secondLook: true as boolean,
+  smoothShare: 0.35,
+  /** An "object" up to this many pieces big may be pieces after all: it goes when `objectCovered` of it turns out to be. */
+  secondObject: 3.2,
+  objectCovered: 0.5,
+  /**
+   * An outline without an edge (surfaces.ts softShare) along more than `doubtSoft` of it is doubtful: the second look may put a better
+   * one in its place (≤ 0.35 for single pieces, up to 0.52 for a piece with shading stuck to it). It is only shading when it has none
+   * along `dropSoft` of it and `dropTable` of its inside is smooth table (0.63–1 and 0.89–0.99 for a table's dark side, IMG_9383, and
+   * reflections, IMG_9276): a piece has at least the rim of its cut side in it, however faint (≤ 0.88 on drawn dark tables). A new
+   * outline without one along `dropSoft` of it, most of it in the shadow class, is a bit of a hand's shadow.
+   */
+  doubtSoft: 0.2,
+  dropSoft: 0.6,
+  dropTable: 0.88,
+  /** Touching pieces, or a piece cut off, go when the new ones and the table are this much of them (0.75 and 0.84 on IMG_9383). */
+  doubtTable: 0.55,
+  /** Found smaller than this (× the expected area): perhaps only half of a piece, looked for again (19 of 1437 outlines on real pieces). */
+  secondPart: 0.6,
+  /**
+   * What the table can't flow into is the rest of a piece just found when it is small (`secondPart`) and more than this share of
+   * its border is at that piece (0.38 for its cut side and knobs, IMG_9224).
+   */
+  secondRest: 0.25,
+  /**
+   * A new find with more than this share of its border at a built area or a bigger object is a part of that (0.65 for the corner
+   * of a pack, IMG_9280; 0 for all 176 real pieces).
+   */
+  secondBeside: 0.4,
+  /**
+   * An area bigger than `secondObject` with this much of its outline without an edge is a lamp's shine or a soft shadow with the
+   * pieces in it (0.17–0.82 on the owner's photos, over the scales a scan can start from); built areas have ≤ 0.06, a frame on a
+   * shaded table 0.19 (IMG_9127), which is also bigger than `softAreaMax` pieces.
+   */
+  softArea: 0.12,
+  softAreaMax: 60,
+  /**
+   * …if it is the table that is lit or shaded: at least `softAreaTable` of it is open table (≥ 0.34 on the owner's photos, less
+   * under a deep shadow; a bottle 0.03, a box lid 0).
+   */
+  softAreaTable: 0.05,
+  /**
+   * Print on a plain thing (a box): an outline is on it when `thingShare` of a ring `thingRing` px outside it is. With at least
+   * `trayMin` clean outlines, and `trayShare` of all single ones on it, it is a tray or lid with pieces in it: 92 % of real pieces
+   * read cleanly, 2 or 3 of 6 to 8 outlines on the front of the owner's box do. Longer than `thingLong` × its width and bigger
+   * than a piece, an outline is taken for two touching pieces (2.2–2.3 for a pair, up to 1.6 for a piece).
+   */
+  thingRing: 7,
+  thingShare: 0.4,
+  thingLong: 1.8,
+  trayMin: 3,
+  trayShare: 0.6,
   /** Fragments closer than this (mm) are joined when the union is at most `fragmentUnion` × the expected area. */
   fragmentGapMm: 3,
   fragmentMax: 0.85,
@@ -516,6 +591,9 @@ function run(cv: Cv, sc: CvScope, rgba: PixelBuffer, opts: FindOptions): FindRes
     for (let p = 0; p < w * h; p++) if (nearEdge[p] && cls[p] === PALE) cls[p] = TABLE;
   }
   if (opts.debug) opts.debug.onTable = onTable;
+  // All the second look needs of `alpha` (4 bytes a pixel), which a scan would else keep until it has settled on a scale.
+  const bright = new Uint8Array(w * h);
+  for (let p = 0; p < w * h; p++) if (alpha[p]! > SEG.tableMinAlpha) bright[p] = 1;
   const shadow = SEG.shadowRuns ? explainShadows(cls, w, h, sppm, cardIgnore) : null;
   if (opts.debug) opts.debug.shadow = shadow && { dir: shadow.dir, lengthMm: shadow.lengthMm, haloMm: shadow.haloMm };
   lap('classify');
@@ -552,16 +630,81 @@ function run(cv: Cv, sc: CvScope, rgba: PixelBuffer, opts: FindOptions): FindRes
 
   // 7–9. Blobs → pieces.
   const prof: BlobCtx['prof'] = { outline: 0, colour: 0, flags: 0 };
-  const { pieces, regions } = withScope((s2) =>
-    blobsToPieces(cv, s2, { prof, rgba, img, field, cls, white, pieceMask, cardZone, glare, geo, factor, sppm, prior, W, H }),
-  );
+  const ctx: BlobCtx = { prof, rgba, img, field, cls, white, pieceMask, cardZone, glare, geo, factor, sppm, prior, W, H };
+  let { pieces, regions, expAt } = withScope((s2) => blobsToPieces(cv, s2, ctx));
   lap('pieces');
+  // The second look (M10 part 4), on a table smooth enough for it. Its own search for the table is part of it: only the scale a scan
+  // settles on pays for it.
+  const again =
+    SEG.secondLook && field.noise <= SEG.grainyNoise
+      ? () =>
+          cvGuard(cv, () => {
+            const table = tableByEdges(cv, img, cls, bright, cardIgnore, onTable, sppm, prior * sppm * sppm);
+            return table ? secondLook(cv, ctx, table, pieces, regions, expAt) : { pieces, regions };
+          })
+      : null;
+  if (again && !opts.secondLater) {
+    ({ pieces, regions } = again());
+    lap('second');
+  }
   for (const [k, v] of Object.entries(prof)) timings[`pieces.${k}`] = v;
   timings.total = performance.now() - T0;
 
   const out: FindResult = { pieces, regions, glareShare: areaN ? glareN / areaN : 0, timings };
+  if (again && opts.secondLater) out.second = again;
   if (opts.withGlareMask !== false) out.glareMaskImg = { width: w, height: h, factor, data: glare };
   return out;
+}
+
+interface EdgeTable {
+  smooth: SmoothTable;
+  /** Where the second look may search: 1 = on the table, off the marker cards. */
+  allowed: Uint8Array;
+  /** The part of it that `tableRegion` had left out. */
+  grown: Uint8Array;
+}
+
+/**
+ * The table by its edges (SEG.secondLook), and its area again with that table counted in: a soft shadow towards the table's
+ * edge is too dark for the brightness test, but the smooth table runs on into it. Null when the table isn't smooth.
+ */
+function tableByEdges(
+  cv: Cv,
+  img: SmallRgb,
+  cls: Uint8Array,
+  bright: Uint8Array,
+  cards: Uint8Array,
+  onTable: Uint8Array | null,
+  sppm: number,
+  piecePx: number,
+): EdgeTable | null {
+  const { width: w, height: h } = img;
+  const n = w * h;
+  const free = new Uint8Array(n);
+  for (let p = 0; p < n; p++) free[p] = cards[p] ? 0 : 1;
+  const at = (p: number, c: number) => cls[p] === c && (!onTable || onTable[p] !== 0);
+  const smooth = smoothTable(
+    cv,
+    img,
+    free,
+    (p) => at(p, TABLE),
+    (p) => at(p, SHADOW),
+    piecePx,
+  );
+  if (!smooth || smooth.share < SEG.smoothShare) return null;
+  const grown = new Uint8Array(n);
+  if (!onTable) return { smooth, allowed: free, grown };
+  const with2 = cls.slice();
+  for (let p = 0; p < n; p++) if (smooth.table[p]) with2[p] = TABLE;
+  const wider = tableRegion(cv, with2, (p) => bright[p] === 1, w, h, sppm);
+  const allowed = new Uint8Array(n);
+  for (let p = 0; p < n; p++) {
+    if (!free[p]) continue;
+    if (onTable[p]) allowed[p] = 1;
+    else if (wider?.[p]) allowed[p] = grown[p] = 1;
+    if (!allowed[p]) smooth.table[p] = 0;
+  }
+  return { smooth, allowed, grown };
 }
 
 // ---- Classification ------------------------------------------------------------------------------
@@ -583,8 +726,9 @@ function classifyOnTable(
 ): { cls: Uint8Array; onTable: Uint8Array | null } {
   const { width: w, height: h } = img;
   const scratch = piecePx > 0 && SEG.whiteStep ? whiteScratch(w * h) : undefined;
+  const bright = (p: number) => alpha[p]! > SEG.tableMinAlpha;
   let cls = classify(img, field, ignore, sppm, alpha, piecePx, whiteOut, scratch);
-  let onTable = tableRegion(cv, cls, alpha, w, h, sppm);
+  let onTable = tableRegion(cv, cls, bright, w, h, sppm);
   if (onTable) {
     const off = new Uint8Array(w * h);
     for (let p = 0; p < w * h; p++) off[p] = ignore[p] || !onTable[p] ? 1 : 0;
@@ -592,7 +736,7 @@ function classifyOnTable(
     if (noise < SEG.renoise * field.noise) {
       field.noise = noise;
       cls = classify(img, field, ignore, sppm, alpha, piecePx, whiteOut, scratch);
-      onTable = tableRegion(cv, cls, alpha, w, h, sppm) ?? onTable;
+      onTable = tableRegion(cv, cls, bright, w, h, sppm) ?? onTable;
     }
   }
   return { cls, onTable };
@@ -1422,9 +1566,10 @@ function dilateBox(cls: Uint8Array, k: number, w: number, h: number, r: number):
 /**
  * The table: the largest connected table-like area (table, shadow, pale, glare classes) plus
  * everything it encloses (pieces, assembled areas, objects lying on it). Null when no area
- * covers at least `tableMinShare` of the photo (then the whole photo is searched).
+ * covers at least `tableMinShare` of the photo (then the whole photo is searched). `bright`: nearly
+ * as bright as the table (alpha over `tableMinAlpha`).
  */
-function tableRegion(cv: Cv, cls: Uint8Array, alpha: Float32Array, w: number, h: number, sppm: number): Uint8Array | null {
+function tableRegion(cv: Cv, cls: Uint8Array, bright: (p: number) => boolean, w: number, h: number, sppm: number): Uint8Array | null {
   return withScope((sc) => {
     // Coarse grid (~2 mm cells): a cell is table when ≥ 30 % of it looks like table.
     const B = Math.max(1, Math.round(2 * sppm));
@@ -1440,7 +1585,7 @@ function tableRegion(cv: Cv, cls: Uint8Array, alpha: Float32Array, w: number, h:
         const k = cls[p];
         // Table-coloured and nearly as bright (piece shadows are enclosed anyway; a grey rug or
         // the floor beyond the table edge is darker).
-        if (k === TABLE || k === PALE || k === GLARE || (k === SHADOW && alpha[p]! > SEG.tableMinAlpha)) cnt[g]!++;
+        if (k === TABLE || k === PALE || k === GLARE || (k === SHADOW && bright(p))) cnt[g]!++;
       }
     const t = new Uint8Array(cw * ch);
     for (let g = 0; g < cw * ch; g++) t[g] = cnt[g]! >= 0.3 * tot[g]! ? 255 : 0;
@@ -2042,7 +2187,7 @@ function splitNecks(
   return { nl, st: Int32Array.from(st), lab };
 }
 
-function blobsToPieces(cv: Cv, sc: CvScope, c: BlobCtx): { pieces: FoundPiece[]; regions: FoundRegion[] } {
+function blobsToPieces(cv: Cv, sc: CvScope, c: BlobCtx): { pieces: FoundPiece[]; regions: FoundRegion[]; expAt: (x: number, y: number) => number } {
   const { img, pieceMask, sppm } = c;
   const { width: w, height: h } = img;
   void sc;
@@ -2252,7 +2397,243 @@ function blobsToPieces(cv: Cv, sc: CvScope, c: BlobCtx): { pieces: FoundPiece[];
     if ('kind' in piece) regions.push(piece);
     else if (!(piece.flags.weak && inAssembledGap(piece.bboxImg, lab, isAssembled, w, h, c.factor, Math.sqrt(expPx)))) pieces.push(piece);
   }
-  return { pieces, regions };
+  return { pieces, regions, expAt };
+}
+
+/**
+ * The second look (SEG.secondLook): pieces found by their edges (surfaces.ts), added to the ones the colour test found. Pale
+ * pieces in the table's colour, the pieces a lamp's shine or a soft shadow had swallowed, and pieces cut off where the table had
+ * seemed to end.
+ */
+function secondLook(
+  cv: Cv,
+  ctx: BlobCtx,
+  { smooth, allowed, grown }: EdgeTable,
+  pieces: FoundPiece[],
+  regions: FoundRegion[],
+  expAt: (x: number, y: number) => number,
+): { pieces: FoundPiece[]; regions: FoundRegion[] } {
+  const { width: w, height: h } = ctx.img;
+  const { range } = smooth;
+  const f = ctx.factor;
+  const c: BlobCtx = { ...ctx, white: ctx.white.slice(), cardZone: ctx.cardZone.slice() };
+  for (let p = 0; p < grown.length; p++) if (grown[p]) c.cardZone[p] = 0;
+  const piecePx = expAt(w / 2, h / 2);
+  const small = (o: number[]): Vec2[] => {
+    const r: Vec2[] = [];
+    for (let i = 0; i < o.length; i += 2) r.push([(o[i]! + 0.5) / f - 0.5, (o[i + 1]! + 0.5) / f - 0.5]);
+    return r;
+  };
+  const outlines = pieces.map((p) => small(p.outlineImg));
+  const borders = regions.map((r) => small(r.outlineImg));
+
+  // 1. What is left alone: built areas, bigger objects, and the pieces found whole with an edge all round.
+  // An area without an edge along much of its border is none of these: a lamp's shine or a soft shadow, with the pieces in it.
+  const size = regions.map((r) => polyAreaCentroid(r.outlineImg).area / (f * f) / piecePx);
+  const loose = regions.map((_, i) => size[i]! > SEG.secondObject && size[i]! < SEG.softAreaMax && softShare(borders[i]!, range, w, h) >= SEG.softArea);
+  const big = regions.map((r, i) => !loose[i] && (r.kind === 'assembled' || size[i]! > SEG.secondObject));
+  const soft = pieces.map((p, i) => (p.flags.cut ? 0 : softShare(outlines[i]!, range, w, h)));
+  // Looked for again: cut off where the table had seemed to end, or much smaller than a piece (perhaps only its dark half).
+  const sizeOf = (p: FoundPiece): number => {
+    const { area, cx, cy } = polyAreaCentroid(p.outlineImg);
+    return area / (f * f) / expAt(cx / f, cy / f);
+  };
+  const isPart = (p: FoundPiece) => sizeOf(p) < SEG.secondPart;
+  const again = pieces.map((p, i) => (p.flags.cut ? outlines[i]!.some(([x, y]) => near(grown, x, y, w, h)) : isPart(p)));
+  const sure = pieces.map((_, i) => soft[i]! <= SEG.doubtSoft && !again[i]);
+  const thing = new Uint8Array(w * h);
+  borders.forEach((o, i) => {
+    if (big[i]) markBuilt(cv, thing, o, smooth.table, w, h, piecePx);
+  });
+  const taken = thing.slice();
+  fillPolygons(
+    taken,
+    w,
+    h,
+    outlines.filter((_, i) => sure[i]),
+  );
+
+  // 2. Smooth surfaces with an edge all round, then what the table can't flow into.
+  const added = new Uint8Array(w * h);
+  const isNew = (p: number) => added[p] === 1;
+  const isPiece = (p: number) => taken[p] === 1 || added[p] === 1;
+  const shut = (p: number) => !allowed[p] || isPiece(p);
+  const extra: FoundPiece[] = [];
+  const add = (px: number[], onlyFree: boolean) => {
+    // Mostly up against a bigger thing: a part of it that its outline missed (a corner of a pack, IMG_9280).
+    if (borderAt(px, w, h, thing) > SEG.secondBeside) return;
+    let x0 = w;
+    let y0 = h;
+    let x1 = 0;
+    let y1 = 0;
+    for (const p of px) {
+      // Real print by its edge all round: the rules for faint blobs (onePiece) don't apply.
+      c.white[p] = 1;
+      x0 = Math.min(x0, p % w);
+      x1 = Math.max(x1, p % w);
+      y0 = Math.min(y0, Math.floor(p / w));
+      y1 = Math.max(y1, Math.floor(p / w));
+    }
+    const pad = 3;
+    const rx0 = Math.max(0, x0 - pad);
+    const ry0 = Math.max(0, y0 - pad);
+    const rw = Math.min(w, x1 + 1 + pad) - rx0;
+    const rh = Math.min(h, y1 + 1 + pad) - ry0;
+    const roi = new Uint8Array(rw * rh);
+    for (const p of px) roi[(Math.floor(p / w) - ry0) * rw + (p % w) - rx0] = 255;
+    const piece = withScope((s2) => onePiece(cv, s2, c, roi, [rx0, ry0, rw, rh], px.length, expAt((x0 + x1) / 2, (y0 + y1) / 2)));
+    // One the photo's edge cuts off is hardly ever a piece (2 of 23 on the owner's photos: the rest is the table's rim, a bag, a bottle …).
+    if (!piece || 'kind' in piece || piece.flags.cut) return;
+    if (px.filter((p) => c.cls[p] === SHADOW).length > px.length / 2 && softShare(small(piece.outlineImg), range, w, h) >= SEG.dropSoft) return;
+    // What is left of a piece just found (its cut side, a part its outline misses) is not another one.
+    if (onlyFree && isPart(piece) && borderAt(px, w, h, added) > SEG.secondRest) return;
+    extra.push({ ...piece, byEdge: true });
+    for (const p of px) added[p] = 1;
+  };
+  const { pieces: found, table, relief } = pieceSurfaces(c.img, { allowed, smooth, taken, piecePx });
+  for (const px of found) add(px, false);
+  const flow = tableFlow(w, h, table, shut, relief);
+  for (const px of closedAreas(cv, w, h, flow, shut, piecePx)) add(px, true);
+
+  // 3. A shine or a shadow is table, and no object. If not, the area is something else (a bottle, a box) and what was found in it
+  // doesn't count.
+  const onTable = (p: number) => flow[p] === 1 && !shut(p);
+  const lit = regions.map((_, i) => loose[i]! && shareInside(borders[i]!, w, h, onTable) >= SEG.softAreaTable);
+  const odd = regions.filter((_, i) => loose[i] && !lit[i]);
+  const inOdd = (p: FoundPiece) => {
+    const { cx, cy } = polyAreaCentroid(p.outlineImg);
+    return odd.some((r) => inPoly(r.outlineImg, cx, cy));
+  };
+  let good = extra.filter((p) => !inOdd(p));
+
+  // 4. Doubtful outlines. Shading without an edge goes: a patch of the smooth table. Of an old and a new outline of one piece, the one
+  // nearer a piece's size stays (a two-coloured piece's half, or all of it). Touching pieces, and those cut off where the table had
+  // seemed to end, go when the new ones and the table explain them (IMG_9383, 9263); if not, touching ones stay with all in them.
+  const onSmooth = (p: number) => smooth.table[p] === 1;
+  const misfit = (p: FoundPiece) => Math.abs(Math.log(sizeOf(p)));
+  const holds = (a: FoundPiece, b: FoundPiece) => {
+    const { cx, cy } = polyAreaCentroid(b.outlineImg);
+    return inPoly(a.outlineImg, cx, cy);
+  };
+  const stays = (p: FoundPiece, i: number): boolean => {
+    if (sure[i]) return true;
+    const o = outlines[i]!;
+    const isTable = p.flags.cut ? onTable : onSmooth;
+    if (p.flags.cut || p.flags.clump) {
+      if (shareInside(o, w, h, (q) => isNew(q) || isTable(q)) >= SEG.doubtTable) return false;
+      if (!p.flags.cut) good = good.filter((q) => !holds(p, q));
+      return true;
+    }
+    if (soft[i]! >= SEG.dropSoft && shareInside(o, w, h, onSmooth) >= SEG.dropTable) return false;
+    const same = good.filter((q) => holds(p, q) || holds(q, p));
+    if (same.some((q) => misfit(q) < misfit(p))) return false;
+    good = good.filter((q) => !same.includes(q));
+    return true;
+  };
+  // Touching and cut ones first, then from the best fit: no outline goes for a new one that goes itself.
+  const order = pieces.map((p, i) => ({ p, i, m: p.flags.cut || p.flags.clump ? -1 : misfit(p) })).sort((a, b) => a.m - b.m);
+  const kept = new Set(order.filter(({ p, i }) => stays(p, i)).map(({ p }) => p));
+  const keep = pieces.filter((p) => kept.has(p));
+  const left = regions.filter((_, i) => !lit[i] && (loose[i] || big[i] || !extra.length || shareInside(borders[i]!, w, h, isNew) < SEG.objectCovered));
+  return { pieces: withoutPrint(cv, [...keep, ...good], sizeOf, small, c.img, smooth, allowed, piecePx), regions: left };
+}
+
+/** Share of an area's border that has a pixel of the mask within 6 px outside it. */
+function borderAt(px: number[], w: number, h: number, mask: Uint8Array): number {
+  const inside = new Set(px);
+  let n = 0;
+  let hits = 0;
+  for (const p of px)
+    for (const [dx, dy] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ] as const) {
+      let x = (p % w) + dx;
+      let y = Math.floor(p / w) + dy;
+      if (x >= 0 && y >= 0 && x < w && y < h && inside.has(y * w + x)) continue;
+      n++;
+      for (let d = 0; d < 6 && x >= 0 && y >= 0 && x < w && y < h; d++, x += dx, y += dy)
+        if (mask[y * w + x]) {
+          hits++;
+          break;
+        }
+    }
+  return n ? hits / n : 0;
+}
+
+/** Share of the pixels inside an outline (small-image px) for which `of` holds. */
+function shareInside(o: Vec2[], w: number, h: number, of: (p: number) => boolean): number {
+  const b = polygonBox(o, w, h);
+  if (!b) return 0;
+  let n = 0;
+  let k = 0;
+  for (let q = 0; q < b.m.length; q++) {
+    if (!b.m[q]) continue;
+    n++;
+    if (of((b.y0 + Math.floor(q / b.bw)) * w + b.x0 + (q % b.bw))) k++;
+  }
+  return k / Math.max(1, n);
+}
+
+/**
+ * Leaves out print on a plain thing (surfaces.ts plainThings), such as the letters and pictures on the puzzle's box. In a tray or
+ * a box lid most single outlines read as pieces: there all of them stay. On anything else only those of the first look do that read
+ * cleanly, and touching ones beside single ones that all do.
+ */
+function withoutPrint(
+  cv: Cv,
+  pieces: FoundPiece[],
+  sizeOf: (p: FoundPiece) => number,
+  small: (o: number[]) => Vec2[],
+  img: SmallRgb,
+  smooth: SmoothTable,
+  allowed: Uint8Array,
+  piecePx: number,
+): FoundPiece[] {
+  const { width: w, height: h } = img;
+  const mask = new Uint8Array(w * h);
+  const outlines = pieces.map((p) => small(p.outlineImg));
+  fillPolygons(mask, w, h, outlines);
+  const things = plainThings(cv, img, smooth, allowed, mask, piecePx);
+  if (!things) return pieces;
+  // The thing each outline lies on (most of a ring a little outside it), and whether it reads as a piece.
+  const on = outlines.map((o, i) => {
+    const { cx, cy } = polyAreaCentroid(o.flat());
+    const votes = new Map<number, number>();
+    let ring = 0;
+    let hits = 0;
+    let thing = 0;
+    for (const [x, y] of o) {
+      const d = Math.hypot(x - cx, y - cy) || 1;
+      const xi = Math.round(x + ((x - cx) / d) * SEG.thingRing);
+      const yi = Math.round(y + ((y - cy) / d) * SEG.thingRing);
+      if (xi < 0 || yi < 0 || xi >= w || yi >= h || mask[yi * w + xi]) continue;
+      ring++;
+      const t = things(xi, yi);
+      if (!t) continue;
+      hits++;
+      votes.set(t, (votes.get(t) ?? 0) + 1);
+      if (votes.get(t)! > (votes.get(thing) ?? 0)) thing = t;
+    }
+    if (!hits || hits < SEG.thingShare * ring) return null;
+    const rd = readShape(pieces[i]!.outlineMm);
+    return { thing, clean: !!rd && rd.quality >= READ_OK };
+  });
+  // Touching pieces say nothing about what they lie on. Two of them can be under the finder's own limit for `clump`.
+  const single = pieces.map((p) => {
+    const long = Math.max(...p.sizeMm) > SEG.thingLong * Math.min(...p.sizeMm);
+    return !p.flags.clump && sizeOf(p) <= (long ? 1 : SURF.areaMax);
+  });
+  return pieces.filter((p, i) => {
+    const e = on[i];
+    if (!e) return true;
+    const there = on.filter((a, k) => a?.thing === e.thing && single[k]);
+    const clean = there.filter((a) => a!.clean).length;
+    if (clean >= SEG.trayMin && clean >= SEG.trayShare * there.length) return true;
+    return !p.byEdge && (e.clean || (!single[i] && !p.flags.cut && clean > 0 && clean === there.length));
+  });
 }
 
 /**
@@ -2528,9 +2909,9 @@ function onePiece(
   if (strongShare < 0.25) flags.weak = true;
   // Bigger than a piece with hardly any clear print: a grey/plain object (a display, a lid), or
   // pale pieces we can't separate anyway. Not reported as pieces.
-  // …but touching white pieces, each found by its sharp step (SEG.whiteStep), are pieces (M10 part 3:
-  // pieces at a lamp's shine on IMG_9375): mostly white-step print and no bigger than its patches can
-  // be (review 2026-11-17: not a big plain white thing).
+  // …but white pieces, each found by its sharp step (SEG.whiteStep), are pieces (M10 part 3: three on
+  // IMG_9375, a little over a piece's size with their shadow): mostly white-step print and no bigger
+  // than its patches can be (review 2026-11-17: not a big plain white thing).
   if (flags.weak && flags.clump && !flags.cut && strongShare < SEG.weakClumpStrong && !whitePieces(c.white, roi, rx0, ry0, rw, rh, w, whiteN, area, expPx))
     return { kind: 'object', outlineImg, outlineMm, areaMm2 };
   const shapeOk = Math.exp(-Math.pow(Math.log(Math.max(0.05, rel)) / 0.35, 2)) * Math.min(1, solidity / 0.8);

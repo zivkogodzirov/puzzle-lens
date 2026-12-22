@@ -63,7 +63,10 @@ export function shrinkRgb(src: PixelBuffer, factor: number): SmallRgb {
     cw1[j] = i0 === i1 ? 0 : b - i1;
   }
   const rowAcc = new Float32Array(w * 3);
+  // One photo row (`held`) shrunk sideways, and its darkest pixels: two output rows often share a photo row.
   const tmp = new Float32Array(w * 3);
+  const dark = new Float32Array(w);
+  let held = -1;
   const minY = new Uint8Array(w * h);
   const rowMin = new Float32Array(w);
   const data = src.data;
@@ -78,37 +81,41 @@ export function shrinkRgb(src: PixelBuffer, factor: number): SmallRgb {
     let wsum = 0;
     for (let r = r0; r <= r1; r++) {
       const wy = r0 === r1 ? b - a : r === r0 ? r0 + 1 - a : r === r1 ? b - r1 : 1;
-      const base = r * stride;
-      for (let j = 0; j < w; j++) {
-        const i0 = cx0[j]!;
-        const i1 = cx1[j]!;
-        let p = base + i0 * 4;
-        let sr = data[p]! * cw0[j]!;
-        let sg = data[p + 1]! * cw0[j]!;
-        let sb = data[p + 2]! * cw0[j]!;
-        let mn = data[p]! + 2 * data[p + 1]! + data[p + 2]!;
-        for (let x = i0 + 1; x < i1; x++) {
-          p += 4;
-          sr += data[p]!;
-          sg += data[p + 1]!;
-          sb += data[p + 2]!;
-          const l = data[p]! + 2 * data[p + 1]! + data[p + 2]!;
-          if (l < mn) mn = l;
+      if (r !== held) {
+        held = r;
+        const base = r * stride;
+        for (let j = 0; j < w; j++) {
+          const i0 = cx0[j]!;
+          const i1 = cx1[j]!;
+          let p = base + i0 * 4;
+          let sr = data[p]! * cw0[j]!;
+          let sg = data[p + 1]! * cw0[j]!;
+          let sb = data[p + 2]! * cw0[j]!;
+          let mn = data[p]! + 2 * data[p + 1]! + data[p + 2]!;
+          for (let x = i0 + 1; x < i1; x++) {
+            p += 4;
+            sr += data[p]!;
+            sg += data[p + 1]!;
+            sb += data[p + 2]!;
+            const l = data[p]! + 2 * data[p + 1]! + data[p + 2]!;
+            if (l < mn) mn = l;
+          }
+          if (i1 > i0) {
+            const q = base + i1 * 4;
+            const w1 = cw1[j]!;
+            sr += data[q]! * w1;
+            sg += data[q + 1]! * w1;
+            sb += data[q + 2]! * w1;
+            const l = data[q]! + 2 * data[q + 1]! + data[q + 2]!;
+            if (l < mn) mn = l;
+          }
+          dark[j] = mn * 0.25;
+          tmp[j * 3] = sr;
+          tmp[j * 3 + 1] = sg;
+          tmp[j * 3 + 2] = sb;
         }
-        if (i1 > i0) {
-          const q = base + i1 * 4;
-          const w1 = cw1[j]!;
-          sr += data[q]! * w1;
-          sg += data[q + 1]! * w1;
-          sb += data[q + 2]! * w1;
-          const l = data[q]! + 2 * data[q + 1]! + data[q + 2]!;
-          if (l < mn) mn = l;
-        }
-        if (mn * 0.25 < rowMin[j]!) rowMin[j] = mn * 0.25;
-        tmp[j * 3] = sr;
-        tmp[j * 3 + 1] = sg;
-        tmp[j * 3 + 2] = sb;
       }
+      for (let j = 0; j < w; j++) if (dark[j]! < rowMin[j]!) rowMin[j] = dark[j]!;
       for (let k = 0; k < w * 3; k++) rowAcc[k]! += tmp[k]! * wy;
       wsum += wy;
     }
@@ -198,7 +205,8 @@ export function estimateField(img: SmallRgb, opts: FieldOptions): LightField {
   const chroma: [number, number] = best < 0 ? [1 / 3, 1 / 3] : [C0 + (Math.floor(best / CB) + 0.5) * CS, C0 + ((best % CB) + 0.5) * CS];
   const TOL = 0.014;
 
-  // Is the table itself blown out (over-exposed photo)? Then clipped pixels are table, not glare.
+  // The pixels with the table's colour. Is the table itself blown out (over-exposed photo)? Then clipped pixels are table, not glare.
+  const toned = new Uint8Array(w * h);
   let nTab = 0;
   let nClip = 0;
   for (let p = 0, k = 0; p < w * h; p++, k += 3) {
@@ -208,7 +216,8 @@ export function estimateField(img: SmallRgb, opts: FieldOptions): LightField {
     const B = rgb[k + 2]!;
     const s = R + G + B;
     if (s < 30) continue;
-    if (Math.abs(R / s - chroma[0]) > 0.014 || Math.abs(B / s - chroma[1]) > 0.014) continue;
+    if (Math.abs(R / s - chroma[0]) > TOL || Math.abs(B / s - chroma[1]) > TOL) continue;
+    toned[p] = 1;
     nTab++;
     if (luma(R, G, B) > 251) nClip++;
   }
@@ -218,22 +227,18 @@ export function estimateField(img: SmallRgb, opts: FieldOptions): LightField {
   const NB = 64;
   const hist = new Uint32Array(gw * gh * NB);
   const total = new Uint32Array(gw * gh);
+  const gxOf = Int32Array.from({ length: w }, (_, x) => Math.floor(x / cell));
   for (let y = 0; y < h; y++) {
     const gy = Math.floor(y / cell);
     for (let x = 0; x < w; x++) {
       const p = y * w + x;
       if (ignore && ignore[p]) continue;
-      const g = gy * gw + Math.floor(x / cell);
+      const g = gy * gw + gxOf[x]!;
       total[g]!++;
+      if (!toned[p]) continue;
       const k = p * 3;
-      const R = rgb[k]!;
-      const G = rgb[k + 1]!;
-      const B = rgb[k + 2]!;
-      const s = R + G + B;
-      if (s < 30) continue;
-      const Y = luma(R, G, B);
+      const Y = luma(rgb[k]!, rgb[k + 1]!, rgb[k + 2]!);
       if (Y > 251 && !clippedTable) continue; // clipped (glare core): not a usable table sample
-      if (Math.abs(R / s - chroma[0]) > TOL || Math.abs(B / s - chroma[1]) > TOL) continue;
       hist[g * NB + Math.min(NB - 1, Math.floor(Y / 4))]!++;
     }
   }
@@ -280,19 +285,15 @@ export function estimateField(img: SmallRgb, opts: FieldOptions): LightField {
     const gy = Math.floor(y / cell);
     for (let x = 0; x < w; x++) {
       const p = y * w + x;
-      if (ignore && ignore[p]) continue;
-      const g = gy * gw + Math.floor(x / cell);
+      if (!toned[p]) continue;
+      const g = gy * gw + gxOf[x]!;
       const m = mode[g]!;
       if (m < 0) continue;
       const k = p * 3;
       const R = rgb[k]!;
       const G = rgb[k + 1]!;
       const B = rgb[k + 2]!;
-      const s = R + G + B;
-      if (s < 30) continue;
-      const Y = luma(R, G, B);
-      if (Math.abs(Y - m) > 0.05 * m + 3) continue;
-      if (Math.abs(R / s - chroma[0]) > TOL || Math.abs(B / s - chroma[1]) > TOL) continue;
+      if (Math.abs(luma(R, G, B) - m) > 0.05 * m + 3) continue;
       sums[g * 4]! += R;
       sums[g * 4 + 1]! += G;
       sums[g * 4 + 2]! += B;
@@ -445,19 +446,38 @@ export function fieldRow(lf: LightField, y: number, width: number, out: Float32A
   const fy = gh === 1 ? 0 : gyf - Math.max(0, j0);
   const ja = Math.max(0, j0);
   const jb = Math.min(gh - 1, ja + 1);
-  for (let x = x0; x < width; x++) {
-    const gxf = Math.min(gw - 1, Math.max(0, (x + 0.5) / cell - 0.5));
-    const i0 = Math.min(Math.max(0, gw - 2), Math.floor(gxf));
+  const last = Math.max(0, gw - 2);
+  const along = (x: number) => Math.min(gw - 1, Math.max(0, (x + 0.5) / cell - 0.5));
+  for (let x = x0; x < width;) {
+    // The four cells round the point stay the same between two cell centres.
+    const i0 = Math.min(last, Math.floor(along(x)));
     const i1 = Math.min(gw - 1, i0 + 1);
-    const fx = gxf - i0;
     const a = (ja * gw + i0) * 3;
     const b = (ja * gw + i1) * 3;
     const c = (jb * gw + i0) * 3;
     const d = (jb * gw + i1) * 3;
-    for (let ch = 0; ch < 3; ch++) {
-      const top = rgb[a + ch]! + (rgb[b + ch]! - rgb[a + ch]!) * fx;
-      const bot = rgb[c + ch]! + (rgb[d + ch]! - rgb[c + ch]!) * fx;
-      out[x * 3 + ch] = top + (bot - top) * fy;
+    const tR = rgb[a]!;
+    const tG = rgb[a + 1]!;
+    const tB = rgb[a + 2]!;
+    const bR = rgb[c]!;
+    const bG = rgb[c + 1]!;
+    const bB = rgb[c + 2]!;
+    const tdR = rgb[b]! - tR;
+    const tdG = rgb[b + 1]! - tG;
+    const tdB = rgb[b + 2]! - tB;
+    const bdR = rgb[d]! - bR;
+    const bdG = rgb[d + 1]! - bG;
+    const bdB = rgb[d + 2]! - bB;
+    for (; x < width; x++) {
+      const gxf = along(x);
+      if (Math.min(last, Math.floor(gxf)) > i0) break;
+      const fx = gxf - i0;
+      const r = tR + tdR * fx;
+      const g = tG + tdG * fx;
+      const l = tB + tdB * fx;
+      out[x * 3] = r + (bR + bdR * fx - r) * fy;
+      out[x * 3 + 1] = g + (bG + bdG * fx - g) * fy;
+      out[x * 3 + 2] = l + (bB + bdB * fx - l) * fy;
     }
   }
 }
@@ -569,6 +589,28 @@ export function cardPolygonsMm(map: MarkerMap, marginMm: number): Vec2[][] {
   });
 }
 
+/** A polygon's inside (1) in its own box, clipped to the image; null when nothing of it is in the image. */
+export function polygonBox(o: Vec2[], w: number, h: number): { m: Uint8Array; x0: number; y0: number; bw: number; bh: number } | null {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const [x, y] of o) {
+    x0 = Math.min(x0, x);
+    x1 = Math.max(x1, x);
+    y0 = Math.min(y0, y);
+    y1 = Math.max(y1, y);
+  }
+  x0 = Math.max(0, Math.floor(x0));
+  y0 = Math.max(0, Math.floor(y0));
+  const bw = Math.min(w - 1, Math.ceil(x1)) - x0 + 1;
+  const bh = Math.min(h - 1, Math.ceil(y1)) - y0 + 1;
+  if (!(bw > 0 && bh > 0)) return null;
+  const m = new Uint8Array(bw * bh);
+  fillPolygons(m, bw, bh, [o.map(([x, y]) => [x - x0, y - y0] as Vec2)]);
+  return { m, x0, y0, bw, bh };
+}
+
 /** Rasterises polygons (small-image px) into `mask` (value 1), scanline even–odd fill. */
 export function fillPolygons(mask: Uint8Array, w: number, h: number, polys: Vec2[][]): void {
   for (const poly of polys) {
@@ -582,15 +624,20 @@ export function fillPolygons(mask: Uint8Array, w: number, h: number, polys: Vec2
     }
     const ya = Math.max(0, Math.ceil(y0));
     const yb = Math.min(h - 1, Math.floor(y1));
-    const xs: number[] = [];
+    if (!(ya <= yb)) continue;
+    // Where each row's centre line (pixel centres at integers, the OpenCV convention) crosses the outline: edge by edge, so a long
+    // outline costs its length, not rows × points.
+    const rows: number[][] = Array.from({ length: yb - ya + 1 }, () => []);
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const [xi, yi] = poly[i]!;
+      const [xj, yj] = poly[j]!;
+      // Rows y with min ≤ y < max (yi > y !== yj > y).
+      const lo = Math.max(ya, Math.ceil(Math.min(yi, yj)));
+      const hi = Math.min(yb, Math.ceil(Math.max(yi, yj)) - 1);
+      for (let y = lo; y <= hi; y++) rows[y - ya]!.push(xi + ((y - yi) * (xj - xi)) / (yj - yi));
+    }
     for (let y = ya; y <= yb; y++) {
-      const yc = y; // pixel centres at integers (OpenCV convention)
-      xs.length = 0;
-      for (let i = 0, j = n - 1; i < n; j = i++) {
-        const [xi, yi] = poly[i]!;
-        const [xj, yj] = poly[j]!;
-        if (yi > yc !== yj > yc) xs.push(xi + ((yc - yi) * (xj - xi)) / (yj - yi));
-      }
+      const xs = rows[y - ya]!;
       xs.sort((a, b) => a - b);
       for (let k = 0; k + 1 < xs.length; k += 2) {
         const xa = Math.max(0, Math.ceil(xs[k]!));
@@ -599,6 +646,19 @@ export function fillPolygons(mask: Uint8Array, w: number, h: number, polys: Vec2
       }
     }
   }
+}
+
+/** Whether a point is inside a polygon (flat x, y). */
+export function inPoly(o: ArrayLike<number>, x: number, y: number): boolean {
+  let inside = false;
+  for (let i = 0, n = o.length, j = n - 2; i < n; j = i, i += 2) {
+    const xi = o[i]!;
+    const yi = o[i + 1]!;
+    const xj = o[j]!;
+    const yj = o[j + 1]!;
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
 }
 
 /** Table mm polygon → small-image px polygon. */

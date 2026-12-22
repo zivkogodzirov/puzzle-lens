@@ -248,8 +248,9 @@ describe.skipIf(photos.length === 0)('real photos, marker-free scan', () => {
     async () => {
       const cv = await getCv();
       for (const [name, want] of [
-        // M10 split: IMG_9127 2 (was 1): a pale piece cut from touching ones, found only in part.
-        ['IMG_9127', 2],
+        // M10 part 4: none (2 before). One was a second outline on a piece that has a whole one; the pale piece found at 0.16 of its
+        // size is now outlined to 0.62 of it by its edges: still rough, still `weak`, and its shape reads as unsure.
+        ['IMG_9127', 0],
         ['IMG_9245', 2],
         ['IMG_9224', 0],
         ['IMG_9263', 0],

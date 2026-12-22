@@ -7,7 +7,7 @@
 import type { PixelBuffer } from './frameAnalyser';
 import { minAreaRect, type FoundPiece, type FoundRegion } from './pieceFinder';
 import { readShape, READ_OK } from './shapeRead';
-import { rgbToLab } from './tableModel';
+import { inPoly, rgbToLab } from './tableModel';
 
 // ---------------------------------------------------------------- geometry
 
@@ -33,18 +33,6 @@ export function polyCentroid(o: ArrayLike<number>): [number, number] {
   }
   if (Math.abs(a) < 1e-9) return [o[0] ?? 0, o[1] ?? 0];
   return [cx / (3 * a), cy / (3 * a)];
-}
-
-export function inPoly(o: ArrayLike<number>, x: number, y: number): boolean {
-  let inside = false;
-  for (let i = 0, n = o.length, j = n - 2; i < n; j = i, i += 2) {
-    const xi = o[i]!;
-    const yi = o[i + 1]!;
-    const xj = o[j]!;
-    const yj = o[j + 1]!;
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
 }
 
 /** Convex hull (flat x, y), counter-clockwise in image axes. */
@@ -645,8 +633,17 @@ export const SPLIT = {
   nearAssembled: 0.3,
   /** Local single piece: log-area band round the plane (first round the median), its least width, and the clamp (× the median). */
   areaBand: 0.5,
+  /**
+   * Its plane fit starts flat, then from these slopes across and down the photo (log-area over the photo's span); another
+   * start's plane is taken only when `areaBetter` × as many pieces lie on it (the same plane as before on all 30 of the owner's
+   * photos; at 1.15 or less other photos started to jump between two planes).
+   */
+  areaSlopes: [0, -0.6, 0.6, -1.2, 1.2],
+  areaBetter: 1.25,
   areaBandMin: 0.2,
   areaClamp: [0.5, 2.5] as [number, number],
+  /** A part with more than this share of its area inside another piece's outline is that piece again (0.88 on IMG_9127). */
+  partInside: 0.6,
   /** Rescue: a touching blob up to this × the local single piece that reads as one clean piece is one piece. */
   rescueArea: 1.6,
   /** Rescue with spurs and loose bits cut off only when they are less than this much of the blob (more: another piece, IMG_9246). */
@@ -689,7 +686,7 @@ export interface RefineContext {
 /** Single-piece area (photo px²) across the photo: a trimmed plane fit of log(area) over clean single pieces (a tilted phone sees nearer pieces bigger). */
 export function localPieceArea(pieces: FoundPiece[]): ((x: number, y: number) => number) | null {
   const pts = pieces
-    .filter((p) => !p.flags.cut && !p.flags.clump && !p.flags.weak && !p.flags.part && p.sizeMm[0] > 0)
+    .filter((p) => !p.flags.cut && !p.flags.clump && !p.flags.weak && !p.flags.part && !p.byEdge && p.sizeMm[0] > 0)
     .filter((p) => Math.max(p.sizeMm[0], p.sizeMm[1]) <= 1.6 * Math.min(p.sizeMm[0], p.sizeMm[1]))
     .map((p) => {
       const c = polyCentroid(p.outlineImg);
@@ -704,29 +701,54 @@ export function localPieceArea(pieces: FoundPiece[]): ((x: number, y: number) =>
   // alone left out the near end's pieces (and their blobs then looked like two pieces).
   const span = Math.max(1, ...pts.map((q) => Math.hypot(q.x, q.y)));
   const at = (f: number[], q: { x: number; y: number }) => f[0]! + (f[1]! * q.x) / span + (f[2]! * q.y) / span;
-  let f = [med, 0, 0];
-  let band = SPLIT.areaBand;
-  for (let iter = 0; iter < 4; iter++) {
-    const use = pts.filter((q) => Math.abs(q.l - at(f, q)) < band);
-    if (use.length < 12) break;
-    const A = [
-      [0, 0, 0],
-      [0, 0, 0],
-      [0, 0, 0],
-    ];
-    const r = [0, 0, 0];
-    for (const q of use) {
-      const v = [1, q.x / span, q.y / span];
-      for (let i = 0; i < 3; i++) {
-        r[i]! += v[i]! * q.l;
-        for (let j = 0; j < 3; j++) A[i]![j]! += v[i]! * v[j]!;
+  const fitFrom = (sx: number, sy: number): number[] | null => {
+    const c0 = pts.map((q) => q.l - at([0, sx, sy], q)).sort((a, b) => a - b)[pts.length >> 1]!;
+    let f = [c0, sx, sy];
+    let fitted = false;
+    let band = SPLIT.areaBand;
+    for (let iter = 0; iter < 4; iter++) {
+      const use = pts.filter((q) => Math.abs(q.l - at(f, q)) < band);
+      if (use.length < 12) break;
+      const A = [
+        [0, 0, 0],
+        [0, 0, 0],
+        [0, 0, 0],
+      ];
+      const r = [0, 0, 0];
+      for (const q of use) {
+        const v = [1, q.x / span, q.y / span];
+        for (let i = 0; i < 3; i++) {
+          r[i]! += v[i]! * q.l;
+          for (let j = 0; j < 3; j++) A[i]![j]! += v[i]! * v[j]!;
+        }
       }
+      const sol = solve3(A, r);
+      if (!sol) break;
+      f = sol;
+      fitted = true;
+      const res = use.map((q) => Math.abs(q.l - at(f, q))).sort((x, y) => x - y);
+      band = Math.max(SPLIT.areaBandMin, 2.5 * 1.48 * res[res.length >> 1]!);
     }
-    const sol = solve3(A, r);
-    if (!sol) break;
-    f = sol;
-    const res = use.map((q) => Math.abs(q.l - at(f, q))).sort((x, y) => x - y);
-    band = Math.max(SPLIT.areaBandMin, 2.5 * 1.48 * res[res.length >> 1]!);
+    return fitted ? f : null;
+  };
+  // From one start the fit could end on either of two planes on that photo, 25 % apart at the near end, by
+  // which single piece was in or out (M10 part 4: 12 of its 36 clean pieces, left out one at a time, moved
+  // it by more than 15 %, and whole pieces were then cut in two). So from other slopes too: another plane
+  // is taken when clearly more pieces lie on it.
+  const first = fitFrom(0, 0);
+  let f = first ?? [med, 0, 0];
+  if (first) {
+    const lieOn = (g: number[]) => pts.reduce((n, q) => n + Math.max(0, 1 - ((q.l - at(g, q)) / SPLIT.areaBandMin) ** 2) ** 2, 0);
+    let best = lieOn(first);
+    for (const sx of SPLIT.areaSlopes)
+      for (const sy of SPLIT.areaSlopes) {
+        const g = sx || sy ? fitFrom(sx, sy) : null;
+        const on = g ? lieOn(g) : 0;
+        if (g && on > SPLIT.areaBetter * best) {
+          best = on;
+          f = g;
+        }
+      }
   }
   const lo = Math.exp(med) * SPLIT.areaClamp[0];
   const hi = Math.exp(med) * SPLIT.areaClamp[1];
@@ -827,6 +849,23 @@ function ringPoints(b: [number, number, number, number], d: number, steps: numbe
   return out;
 }
 
+/** Share of an outline's area that lies inside another outline. */
+function insideShare(o: number[], other: number[]): number {
+  const a = bboxOf(o);
+  const b = bboxOf(other);
+  if (a[2] < b[0] || a[0] > b[2] || a[3] < b[1] || a[1] > b[3]) return 0;
+  const r = rasterise(o, Math.min(1, 60 / Math.max(1, a[2] - a[0], a[3] - a[1])));
+  let n = 0;
+  let k = 0;
+  for (let v = 0; v < r.h; v++)
+    for (let u = 0; u < r.w; u++) {
+      if (!r.m[v * r.w + u]) continue;
+      n++;
+      if (inPoly(other, r.x0 + (u + 0.5) / r.s, r.y0 + (v + 0.5) / r.s)) k++;
+    }
+  return n ? k / n : 0;
+}
+
 /**
  * Whether the local single piece (localPieceArea) can be trusted on this photo (SPLIT.sizeSpread): the clean single pieces
  * agree with it, and it does not change too much across them (a photo taken at a steep angle).
@@ -835,7 +874,7 @@ export function localSizeSure(pieces: FoundPiece[], A1: (x: number, y: number) =
   const L = SPLIT.sizeSpread;
   const at: Array<{ rel: number; a1: number }> = [];
   for (const p of pieces) {
-    if (p.flags.cut || p.flags.clump || p.flags.weak || p.flags.part || p.outlineImg.length < 6) continue;
+    if (p.flags.cut || p.flags.clump || p.flags.weak || p.flags.part || p.byEdge || p.outlineImg.length < 6) continue;
     const [x, y] = polyCentroid(p.outlineImg);
     const a1 = A1(x, y);
     at.push({ rel: Math.abs(polyArea(p.outlineImg)) / a1, a1 });
@@ -1055,9 +1094,13 @@ export function refineClumps(rgba: PixelBuffer, pieces: FoundPiece[], ctx: Refin
     const clearly = sizeSure && Math.abs(rel - k) <= SPLIT.kMargin;
     const parts = ctx.split && clearly && k >= 2 && k <= SPLIT.maxPieces ? splitBlob(rgba, r, p, aff, k, sideR, spurR, spurMin) : null;
     if (parts) {
+      // A part that lies in the outline of a piece found on its own (its other half in another colour, IMG_9127) is that piece.
+      const own = parts.filter(
+        (q) => !pieces.some((o, j) => j !== i && !drop.has(j) && !o.flags.clump && !o.flags.cut && insideShare(q.outlineImg, o.outlineImg) > SPLIT.partInside),
+      );
       stats.split++;
-      stats.parts += parts.length;
-      out.push(...parts);
+      stats.parts += own.length;
+      out.push(...own);
       return;
     }
     stats.kept++;
@@ -1117,7 +1160,7 @@ function onPicture(
     return out;
   };
   // The table's colour: around the clean single pieces off the built picture (all of them if too few).
-  const clean = pieces.map((p, i) => i).filter((i) => !pieces[i]!.flags.cut && !pieces[i]!.flags.clump && !pieces[i]!.flags.weak);
+  const clean = pieces.map((p, i) => i).filter((i) => !pieces[i]!.flags.cut && !pieces[i]!.flags.clump && !pieces[i]!.flags.weak && !pieces[i]!.byEdge);
   let around = clean.filter((i) => !cand[i]).flatMap((i) => sample(i, SURROUND.ring[0], 6));
   if (around.length < 20) around = clean.flatMap((i) => sample(i, SURROUND.ring[0], 6));
   if (around.length < 20) return { drop, printed };

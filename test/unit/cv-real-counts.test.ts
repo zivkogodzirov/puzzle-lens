@@ -15,11 +15,12 @@
  *   it): found, not outlined on its own;
  * - missed: neither (also when it is merged into another piece's outline without the clump flag, or
  *   only part of it is outlined);
- * - false: an outline (not cut) on no labelled piece at all, off / on the built picture.
+ * - false: an outline (not cut) on no labelled piece at all, off / on the built picture;
+ * - twice: two outlines (not cut) of the same thing: they share a quarter of the smaller one or more.
  * Recall = one by one / pieces, found = (one by one + in clump) / pieces, precision = outlines on
  * a piece / (those + false ones); cut outlines and those only on doubtful pieces are left out.
  *
- * The floors are main's numbers on 2026-11-11 (no regression); the bar is 98 % (PLAN, Known issues).
+ * The floors are the numbers of the last change (no regression); the bar is 98 % (PLAN, Known issues).
  * A change that moves a number on purpose updates FLOOR here with the reason in its report.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -27,8 +28,10 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { scanFreePixels } from '../../src/cv/scanFreePixels';
 import type { FoundPiece } from '../../src/cv/pieceFinder';
-import { getCv } from '../helpers/cv';
+import { outlineOverlap } from '../../src/project/catalog';
+import { getCv, type Cv } from '../helpers/cv';
 import { resizeBuffer } from '../helpers/images';
+import { paintOut } from '../helpers/paintOut';
 import { decodeRgba, REAL_DIR } from '../helpers/realFixtures';
 
 const LABEL_DIR = fileURLToPath(new URL('../fixtures/real-labels/', import.meta.url));
@@ -50,7 +53,7 @@ const labels: LabelFile[] = readdirSync(LABEL_DIR)
   .filter((l) => existsSync(`${REAL_DIR}${l.photo}.jpeg`));
 
 /**
- * Main's numbers on 2026-11-11: one by one at least, found (one by one + in clump) at least, false at most.
+ * One by one at least, found (one by one + in clump) at least, false at most; twice at most, where it isn't 0.
  * M10 split (touching pieces split, single pieces un-flagged, false pieces on the built picture dropped):
  * one by one and false updated to the new numbers. Found is 1 lower on three photos, each looked at on a crop:
  * IMG_9127 a pale piece mostly outside the touching outline it was counted in (the outline is now cut into
@@ -62,27 +65,43 @@ const labels: LabelFile[] = readdirSync(LABEL_DIR)
  * wrong splits (IMG_9245: one piece cut in two, its label in one half; IMG_9246: two pieces cut in three, two parts holding a
  * label each), now left as one touching outline (found, in clump). Each part of every split on the 11 photos was checked
  * against the labels: every part left holds exactly one piece centre.
+ * M10 part 4 (2026-12-22): 8 of the points counted in part 1 were on bare table or a second one on the same piece, and were
+ * corrected (IMG_9127, 9224, 9245, 9246). On the corrected labels the code before part 4 has 48/55/0, 55/64/4, 12/16/0 and
+ * 38/52/1 there, so the lower floors on these four are the labels', not the finder's.
  */
-const FLOOR: Record<string, { single: number; found: number; falseMax: number }> = {
-  IMG_9127: { single: 49, found: 56, falseMax: 0 },
-  IMG_9224: { single: 59, found: 68, falseMax: 4 },
-  IMG_9244: { single: 20, found: 32, falseMax: 5 },
-  IMG_9245: { single: 13, found: 17, falseMax: 0 },
-  IMG_9246: { single: 39, found: 53, falseMax: 1 },
-  IMG_9263: { single: 24, found: 24, falseMax: 0 },
+const FLOOR: Record<string, { single: number; found: number; falseMax: number; twiceMax?: number }> = {
+  // Twice: two heaps of pale pieces lying on each other (3 before part 4).
+  IMG_9127: { single: 48, found: 55, falseMax: 0, twiceMax: 2 },
+  IMG_9224: { single: 57, found: 67, falseMax: 4 },
+  IMG_9244: { single: 21, found: 33, falseMax: 5 },
+  IMG_9245: { single: 12, found: 16, falseMax: 0 },
+  IMG_9246: { single: 38, found: 52, falseMax: 1 },
+  IMG_9263: { single: 26, found: 26, falseMax: 0 },
   IMG_9264: { single: 26, found: 26, falseMax: 0 },
-  IMG_9274: { single: 20, found: 21, falseMax: 1 },
-  IMG_9276: { single: 21, found: 21, falseMax: 1 },
+  IMG_9274: { single: 21, found: 21, falseMax: 0 },
+  IMG_9276: { single: 21, found: 21, falseMax: 0 },
   IMG_9280: { single: 8, found: 8, falseMax: 10 },
   IMG_9281: { single: 18, found: 18, falseMax: 0 },
-  // M10 part 2 (2026-11-17): the owner's second puzzle (a city skyline, many near-white sky pieces) on the cream table, ~120 pieces
-  // each, hand-counted. Before the white-step rule (SEG.whiteStep) one by one / found / false were IMG_9375 78/79/0,
-  // IMG_9377 77/79/0, IMG_9380 93/96/0, IMG_9383 83/84/4; with it 105/106/0, 104/106/0, 112/112/0, 100/106/3. M10 part 3
-  // (a lamp's shine, SEG.shine): the pieces in and at the shine on IMG_9375 (+3) and IMG_9377 (+3), and one on IMG_9383.
-  IMG_9375: { single: 108, found: 109, falseMax: 0 },
-  IMG_9377: { single: 107, found: 109, falseMax: 0 },
-  IMG_9380: { single: 112, found: 112, falseMax: 0 },
-  IMG_9383: { single: 101, found: 107, falseMax: 3 },
+  // The owner's second puzzle (a city skyline, many near-white sky pieces) on the cream table, ~120 pieces each, hand-counted:
+  // 4 photos in M10 part 2 (2026-11-17), the other 7 in M10 part 4 (2026-12-22).
+  // One by one / found / false on the first 4 (IMG_9375, 9377, 9380, 9383):
+  // - before part 2: 78/79/0, 77/79/0, 93/96/0, 83/84/4;
+  // - part 2 (the white-step rule, SEG.whiteStep): 105/106/0, 104/106/0, 112/112/0, 100/106/3;
+  // - part 3 (a lamp's shine, SEG.shine): 108/109/0, 107/109/0, 112/112/0, 101/107/3. The 4 white pieces at the rim of the shine on
+  //   IMG_9375 were not among the 3 won there, as first written: they were still missed;
+  // - part 4 (the second look by the pieces' edges, SEG.secondLook): below. On all 11: 150 → 6 missed of 1316. IMG_9378, 9379 and
+  //   9381 lost 20, 25 and 17 pieces before it, 8 to 14 of them each inside a shine that part 3's rule did not see through.
+  IMG_9374: { single: 118, found: 119, falseMax: 0 },
+  IMG_9375: { single: 118, found: 120, falseMax: 0 },
+  IMG_9376: { single: 120, found: 120, falseMax: 0 },
+  IMG_9377: { single: 117, found: 119, falseMax: 0 },
+  IMG_9378: { single: 117, found: 119, falseMax: 0 },
+  IMG_9379: { single: 110, found: 119, falseMax: 0 },
+  IMG_9380: { single: 120, found: 120, falseMax: 0 },
+  IMG_9381: { single: 117, found: 117, falseMax: 0 },
+  IMG_9382: { single: 119, found: 119, falseMax: 0 },
+  IMG_9383: { single: 119, found: 119, falseMax: 0 },
+  IMG_9384: { single: 119, found: 119, falseMax: 0 },
 };
 
 interface Counts {
@@ -96,6 +115,8 @@ interface Counts {
   outlines: number;
   /** Of those, the ones on a real piece (matched one by one, or a clump holding one). */
   onPiece: number;
+  /** Pairs of outlines of the same thing (see the header). */
+  twice: number;
 }
 
 function inside(poly: number[], x: number, y: number): boolean {
@@ -139,7 +160,7 @@ function centroid(o: number[]): [number, number] {
 }
 
 /** Matches the outlines to the labels and counts (see the header). */
-function countAgainst(L: LabelFile, found: Array<Pick<FoundPiece, 'outlineImg' | 'flags'>>): Counts {
+function countAgainst(L: LabelFile, found: Array<Pick<FoundPiece, 'outlineImg' | 'outlineMm' | 'flags'>>): Counts {
   const scored = (p: LabelFile['pieces'][number]) => !p.unsure && p.tag !== 'cut-by-edge';
   const outs = found
     .filter((p) => p.outlineImg.length >= 6)
@@ -166,7 +187,9 @@ function countAgainst(L: LabelFile, found: Array<Pick<FoundPiece, 'outlineImg' |
   // In a clump, or on a piece at all: inside the outline, or within a quarter pitch of it (a clump's
   // traced outline can leave out a pale piece's centre, IMG_9127).
   const covers = (o: number[], l: { x: number; y: number }) => inside(o, l.x, l.y) || edgeDistance(o, l.x, l.y) <= 0.25 * L.sidePx;
-  const r: Counts = { pieces: 0, single: 0, clump: 0, missed: 0, falseOff: 0, falseOn: 0, outlines: 0, onPiece: 0 };
+  const r: Counts = { pieces: 0, single: 0, clump: 0, missed: 0, falseOff: 0, falseOn: 0, outlines: 0, onPiece: 0, twice: 0 };
+  const whole = found.filter((p) => !p.flags.cut);
+  whole.forEach((a, i) => (r.twice += whole.slice(i + 1).filter((b) => outlineOverlap(a.outlineMm, b.outlineMm) >= 0.25).length));
   L.pieces.forEach((l, j) => {
     if (!scored(l)) return;
     r.pieces++;
@@ -198,32 +221,41 @@ function countAgainst(L: LabelFile, found: Array<Pick<FoundPiece, 'outlineImg' |
 /** Missed pieces by their label's tag, all photos together (where the misses are). */
 const missedByTag: Record<string, number> = {};
 
+async function load(cv: Cv, L: LabelFile) {
+  let img = await decodeRgba(`${REAL_DIR}${L.photo}.jpeg`);
+  const s = 4032 / Math.max(img.width, img.height);
+  if (s < 1) img = resizeBuffer(cv, img, 4, Math.round(img.width * s), Math.round(img.height * s), cv.INTER_AREA);
+  expect([img.width, img.height]).toEqual(L.size);
+  return img;
+}
+
+/** The outlines the app shows for a photo (for a finished puzzle the ones it counts the loose pieces from), and its scale. */
+function scan(cv: Cv, img: Awaited<ReturnType<typeof load>>, pxPerMm?: number): { found: FoundPiece[]; pxPerMm: number; ms: number } {
+  const t0 = performance.now();
+  const { r, looseFound } = scanFreePixels(cv, img, {
+    catalog: [],
+    pitchMm: 18.6,
+    zoom: 1,
+    kind: 'overview',
+    table: null,
+    pieceCount: 1000,
+    grid: { cols: 28, rows: 36 },
+    scaleHint: pxPerMm ? { pxPerMm, maxSide: Math.max(img.width, img.height) } : null,
+  });
+  const found = looseFound ?? (r.registered ? r.pieces : (r.unplaced ?? []));
+  return { found, pxPerMm: r.pxPerMm ?? r.unplacedPxPerMm ?? 0, ms: performance.now() - t0 };
+}
+
 const pct = (a: number, b: number) => (b ? `${Math.round((100 * a) / b)} %` : '-');
 
 describe.skipIf(labels.length === 0)('real photos, hand-counted pieces (scan as the first photo of a project)', () => {
   it('pieces outlined one by one, in clumps, missed, false; no fewer than on main', async () => {
     const cv = await getCv();
     const rows: string[] = [];
-    const total: Counts = { pieces: 0, single: 0, clump: 0, missed: 0, falseOff: 0, falseOn: 0, outlines: 0, onPiece: 0 };
+    const total: Counts = { pieces: 0, single: 0, clump: 0, missed: 0, falseOff: 0, falseOn: 0, outlines: 0, onPiece: 0, twice: 0 };
     const got: Record<string, Counts> = {};
     for (const L of labels) {
-      let img = await decodeRgba(`${REAL_DIR}${L.photo}.jpeg`);
-      const s = 4032 / Math.max(img.width, img.height);
-      if (s < 1) img = resizeBuffer(cv, img, 4, Math.round(img.width * s), Math.round(img.height * s), cv.INTER_AREA);
-      expect([img.width, img.height]).toEqual(L.size);
-      const t0 = performance.now();
-      const { r, looseFound } = scanFreePixels(cv, img, {
-        catalog: [],
-        pitchMm: 18.6,
-        zoom: 1,
-        kind: 'overview',
-        table: null,
-        pieceCount: 1000,
-        grid: { cols: 28, rows: 36 },
-      });
-      const ms = performance.now() - t0;
-      // The outlines the app shows, or for a finished puzzle the ones it counts the loose pieces from.
-      const found = looseFound ?? (r.registered ? r.pieces : (r.unplaced ?? []));
+      const { found, ms } = scan(cv, await load(cv, L));
       const c = countAgainst(L, found);
       got[L.photo] = c;
       for (const k of Object.keys(total) as Array<keyof Counts>) total[k] += c[k];
@@ -238,7 +270,7 @@ describe.skipIf(labels.length === 0)('real photos, hand-counted pieces (scan as 
           .sort((a, b) => b[1] - a[1])
           .map(([t, n]) => `${t} ${n}`)
           .join(', ')}`,
-        `FLOOR: ${JSON.stringify(Object.fromEntries(Object.entries(got).map(([k, c]) => [k, { single: c.single, found: c.single + c.clump, falseMax: c.falseOff + c.falseOn }])))}`,
+        `FLOOR: ${JSON.stringify(Object.fromEntries(Object.entries(got).map(([k, c]) => [k, { single: c.single, found: c.single + c.clump, falseMax: c.falseOff + c.falseOn, twiceMax: c.twice }])))}`,
       ].join('\n'),
     );
     for (const [photo, c] of Object.entries(got)) {
@@ -247,8 +279,50 @@ describe.skipIf(labels.length === 0)('real photos, hand-counted pieces (scan as 
       expect(c.single, `${photo}: pieces outlined one by one`).toBeGreaterThanOrEqual(f.single);
       expect(c.single + c.clump, `${photo}: pieces found (one by one or in a clump)`).toBeGreaterThanOrEqual(f.found);
       expect(c.falseOff + c.falseOn, `${photo}: false pieces`).toBeLessThanOrEqual(f.falseMax);
+      expect(c.twice, `${photo}: two outlines of the same thing`).toBeLessThanOrEqual(f.twiceMax ?? 0);
     }
-  }, 180_000);
+  }, 600_000);
+
+  const sky = labels.find((l) => l.photo === 'IMG_9378');
+
+  // The second photo of a batch starts at the first one's scale, not at the nominal one: here 28 % above it. The finder looks at
+  // the photo in another size then, and the counts must hold there too (SEG.softArea: 99 one by one and 104 found at 0.2).
+  it.skipIf(!sky)(
+    'the same photo started at the scale of the photo before it',
+    async () => {
+      const cv = await getCv();
+      const c = countAgainst(sky!, scan(cv, await load(cv, sky!), 5.109).found);
+      expect(c.single).toBeGreaterThanOrEqual(108);
+      expect(c.single + c.clump).toBeGreaterThanOrEqual(117);
+      expect(c.falseOff + c.falseOn).toBe(0);
+    },
+    60_000,
+  );
+
+  // A batch of sky pieces: the other pieces painted over with table. No piece is clean enough to measure the scale from then; it
+  // came out 22 % too small without the second try in WEAK_SCALE's part of scanMarkerless.
+  it.skipIf(!sky)(
+    'a photo of its 38 palest pieces only',
+    async () => {
+      const cv = await getCv();
+      const img = await load(cv, sky!);
+      const all = scan(cv, img);
+      const pale = sky!.pieces.filter((l) => l.tag === 'pale' && !l.unsure);
+      const others = sky!.pieces.filter((l) => !pale.includes(l));
+      const holds = (o: number[], ls: typeof pale) => ls.some((l) => inside(o, l.x, l.y));
+      const outlines = all.found.map((p) => p.outlineImg).filter((o) => !holds(o, pale));
+      const r = 0.7 * sky!.sidePx;
+      for (const { x, y } of others) if (!outlines.some((o) => inside(o, x, y))) outlines.push([x - r, y - r, x + r, y - r, x + r, y + r, x - r, y + r]);
+      const got = scan(cv, paintOut(cv, img, outlines));
+      const c = countAgainst({ ...sky!, pieces: pale }, got.found);
+      console.log(`IMG_9378, pale pieces only: ${JSON.stringify(c)}, scale ${(got.pxPerMm / all.pxPerMm).toFixed(3)} of the whole photo's`);
+      expect(c.pieces).toBe(38);
+      expect(c.single).toBeGreaterThanOrEqual(36);
+      expect(c.falseOff + c.falseOn).toBeLessThanOrEqual(1);
+      expect(Math.abs(got.pxPerMm / all.pxPerMm - 1)).toBeLessThan(0.04);
+    },
+    60_000,
+  );
 });
 
 function row(name: string, c: Counts, time: string): string {

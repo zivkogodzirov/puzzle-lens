@@ -61,11 +61,14 @@ export const MIN_CLEAN_PIECES = 5;
  */
 const HINT_SAME = 0.1;
 
-const isClean = (p: FoundPiece) => !p.flags.cut && !p.flags.clump;
-const clean = (r: ScanMarkerlessResult) => r.pieces.filter(isClean).length;
+// Not the pieces found by their edges alone (M10 part 4): at a wrong scale the second look finds "pieces" too (shot-9273 with a
+// stale hint: the 5th), and the photo would then not be scanned again. Unless there are so many of one size that the scale was
+// measured from them: a photo of pale pieces only.
+const clean = (r: ScanMarkerlessResult, pieces = r.pieces) =>
+  pieces.filter((p) => !p.flags.cut && !p.flags.clump && (!p.byEdge || r.paleScale)).length;
 const unusable = (r: ScanMarkerlessResult) => clean(r) < MIN_CLEAN_PIECES;
 /** Too few clean single pieces at the scale the scan settled on, whether it was placed or not. */
-const spoiled = (r: ScanMarkerlessResult) => (r.registered ? r.pieces : (r.unplaced ?? [])).filter(isClean).length < MIN_CLEAN_PIECES;
+const spoiled = (r: ScanMarkerlessResult) => clean(r, r.registered ? r.pieces : (r.unplaced ?? [])) < MIN_CLEAN_PIECES;
 
 export function scanFreePixels(cv: Cv, rgba: PixelBuffer, opts: FreePixelsOptions): FreePixelsResult {
   const base = { catalog: opts.catalog, pitchMm: opts.pitchMm, zoom: opts.zoom, kind: opts.kind, table: opts.table };

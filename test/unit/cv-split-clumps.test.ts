@@ -174,6 +174,38 @@ describe('refineClumps', () => {
     expect(A(400, 1000) / A(400, 150)).toBeGreaterThan(1.6);
     expect(SPLIT.areaClamp[1]).toBeGreaterThan(1.9);
   });
+
+  it('pieces found by their edges alone say nothing about the size (M10 part 4: their outlines run a little outside the print)', () => {
+    const wide = singles.map((p) => ({ ...found(pieceOutline(p.bboxImg[0] + 30, p.bboxImg[1] + 130, [1, -1, 1, -1], S * 1.3)), byEdge: true }));
+    const A = localPieceArea(singles)!;
+    const B = localPieceArea([...singles, ...wide])!;
+    expect(B(500, 400)).toBeCloseTo(A(500, 400), 6);
+    expect(localSizeSure([...singles, ...wide], A)).toBe(true);
+    expect(localPieceArea(wide)).toBeNull();
+  });
+
+  it('the size plane that most pieces lie on is taken, not the first one found from a flat start', () => {
+    // 24 pieces on a steep plane (near ones 3.3 × as big), and a bunch of 10 small ones at the near end (halves of pieces).
+    const steep = Array.from({ length: 24 }, (_, i) => {
+      const y = 60 + Math.floor(i / 4) * 200;
+      return found(pieceOutline(60 + (i % 4) * 380, y, [1, -1, 1, -1], S * Math.exp((0.6 * (y - 560)) / 1000)));
+    });
+    const halves = Array.from({ length: 10 }, (_, i) => found(pieceOutline(200 + (i % 5) * 260, 1000 + Math.floor(i / 5) * 90, [1, -1, 1, -1], S * 0.8)));
+    const A = localPieceArea([...steep, ...halves])!;
+    const off = steep.map((p) => Math.abs(Math.log((p.areaMm2 * PPM * PPM) / A(p.centreMm[0] * PPM, p.centreMm[1] * PPM))));
+    expect(Math.max(...off)).toBeLessThan(0.1);
+  });
+
+  it('a part that lies inside a piece found on its own is that piece, not another one', () => {
+    const blob = found(pair(400, 800), { clump: true });
+    const own = found(pieceOutline(480, 800, [-1, 1, 1, 1]));
+    const r = refineClumps(photo, [...singles, blob, own], { regions: [], pieceAreaMm2: 256, split: true });
+    const parts = r.pieces.filter((p) => p.flags.split);
+    expect(r.stats.split).toBe(1);
+    expect(parts).toHaveLength(1);
+    expect(parts[0]!.centreMm[0]).toBeLessThan(96);
+    expect(r.pieces).toHaveLength(singles.length + 2);
+  });
 });
 
 describe('readPiece of a piece cut from touching ones', () => {

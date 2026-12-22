@@ -16,12 +16,13 @@ import { accuracyOf, answerView } from '../../src/project/answers';
 import type { PieceRow, SpotAnswer, Vec2 } from '../../src/project/types';
 import { getCv } from '../helpers/cv';
 import { decodeRgba, REAL_DIR } from '../helpers/realFixtures';
+import { kissNumber } from '../helpers/realKiss';
 
 const HOLES: Array<[number, number]> = [];
 for (const r of [0, 1]) for (let c = 23; c <= 27; c++) HOLES.push([c, r]);
 for (const r of [6, 7]) for (let c = 16; c <= 19; c++) HOLES.push([c, r]);
 for (let c = 16; c <= 18; c++) HOLES.push([c, 8]);
-// Truth from M4 (piece # in scan order of IMG_9276 → cell); #9 and #18 are interchangeable; #1 and #19 aren't pieces.
+// Truth from M4 (piece #, by its place on IMG_9276 → cell); #9 and #18 are interchangeable; #1 and #19 aren't pieces.
 const TRUTH: Record<number, Array<[number, number]>> = {
   2: [[16, 7]],
   3: [[16, 8]],
@@ -48,6 +49,8 @@ const TRUTH: Record<number, Array<[number, number]>> = {
   ],
   20: [[24, 0]],
   21: [[17, 6]],
+  22: [[19, 6]],
+  23: [[23, 0]],
 };
 
 const HAS = ['shot-9294.jpeg', 'IMG_9280.jpeg', 'IMG_9276.jpeg'].every((f) => existsSync(REAL_DIR + f));
@@ -87,7 +90,7 @@ it.skipIf(!HAS)(
       if (!patch) return;
       const sure = Boolean(rd.kind) && rd.quality >= READ_OK;
       ps.push({
-        id: String(ps.length + 1),
+        id: String(kissNumber(p.outlineImg, img) ?? 101 + ps.length),
         patch,
         flats: rd.sides.map((s) => s.kind === 'flat'),
         sure,
@@ -165,7 +168,8 @@ it.skipIf(!HAS)(
       const placedReal = realPieces.filter((k) => placedRows.has(k));
       const tryCounts = placedReal.map((k) => tries.get(k)!);
       expect(placedReal.length, strategy).toBe(realPieces.length);
-      expect(firstTry.length, strategy).toBeGreaterThanOrEqual(17);
+      // 20 of 21 on 2026-12-22 (17 of the 19 found before M10 part 4).
+      expect(firstTry.length, strategy).toBeGreaterThanOrEqual(19);
       const acc = accuracyOf(answers);
       const pct = (a: { right: number; total: number }) => (a.total ? `${a.right}/${a.total}` : '–');
       console.log(
@@ -185,7 +189,7 @@ it.skipIf(!HAS)(
         total += idx + 1;
       }
     }
-    console.log(`without using answers: ${found}/19 have the right hole in their list at all; tries ${total} for those (${(total / found).toFixed(2)} each)`);
+    console.log(`without using answers: ${found}/${Object.keys(TRUTH).length} have the right hole in their list at all; tries ${total} for those (${(total / found).toFixed(2)} each)`);
   },
   1_800_000,
 );

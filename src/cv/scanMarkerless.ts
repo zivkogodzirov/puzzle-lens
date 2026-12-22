@@ -83,6 +83,8 @@ export interface ScanMarkerlessResult {
   imgToCatalog: Mat3 | null;
   registered: boolean;
   isNewFrame: boolean;
+  /** The scale was measured from pale outlines only (WEAK_SCALE). */
+  paleScale?: boolean;
   /** Photo px per catalog mm (null when not registered). */
   pxPerMm: number | null;
   inliers: number;
@@ -118,12 +120,21 @@ export const REAL_PIECE_AREA_SHARE = 0.79;
  */
 export const PART_OUTLINE = { minShare: 0.6, minSingles: 8 };
 
+/**
+ * A photo of pale pieces only: nearly every outline is `weak`, and too few others are left to measure the scale from (made from
+ * the owner's 11 skyline photos: up to 25 % off). With `minPieces` single outlines of one size, and `minShare` of all of that size
+ * (0.65–1 there; at most 0.58 on photos of other things), the weak ones measure it, to about 4 %. They are often bitten and hardly
+ * ever too big, so the `upper` quantile of their sizes stands for the piece. The owner's 30 photos are read the same with it from
+ * starting scales 0.4–2.6 × their own: it does not take over where it shouldn't.
+ */
+export const WEAK_SCALE = { minPieces: 6, minShare: 0.7, upper: 0.75 };
+
 /** Marks single pieces much smaller than the photo's others as found only in part (see PART_OUTLINE). */
-export function flagPartOutlines<T extends Pick<FoundPiece, 'areaMm2' | 'flags'>>(pieces: T[]): T[] {
+export function flagPartOutlines<T extends Pick<FoundPiece, 'areaMm2' | 'flags' | 'byEdge'>>(pieces: T[]): T[] {
   const single = (p: T) => !p.flags.cut && !p.flags.clump && !p.flags.weak && p.areaMm2 > 0;
-  // The median from whole outlines only (not pieces cut from touching ones).
+  // The median from whole outlines only (not pieces cut from touching ones or found by their edges).
   const areas = pieces
-    .filter((p) => single(p) && !p.flags.split)
+    .filter((p) => single(p) && !p.flags.split && !p.byEdge)
     .map((p) => p.areaMm2)
     .sort((a, b) => a - b);
   if (areas.length < PART_OUTLINE.minSingles) return pieces;
@@ -148,7 +159,7 @@ function scaleFrame(W: number, H: number, ppm: number): { imgToMm: Mat3; mmToImg
 export function findPiecesAt(
   cv: Cv,
   rgba: PixelBuffer,
-  o: { pxPerMm: number; zoom: number; table: TableModel | null; pieceAreaMm2: number },
+  o: { pxPerMm: number; zoom: number; table: TableModel | null; pieceAreaMm2: number; secondLater?: boolean },
 ): { frame: { imgToMm: Mat3; mmToImg: Mat3 }; res: FindResult } {
   const frame = scaleFrame(rgba.width, rgba.height, o.pxPerMm);
   const res = findPieces(cv, rgba, {
@@ -160,6 +171,7 @@ export function findPiecesAt(
     zoom: o.zoom,
     pieceAreaMm2: o.pieceAreaMm2,
     withGlareMask: false,
+    secondLater: o.secondLater,
   });
   return { frame, res };
 }
@@ -226,7 +238,7 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
 
   const find = (pxPerMm: number) => {
     const t1 = performance.now();
-    const { frame: f, res: r } = findPiecesAt(cv, rgba, { pxPerMm, zoom: opts.zoom, table: opts.table, pieceAreaMm2 });
+    const { frame: f, res: r } = findPiecesAt(cv, rgba, { pxPerMm, zoom: opts.zoom, table: opts.table, pieceAreaMm2, secondLater: true });
     timings.find = (timings.find ?? 0) + performance.now() - t1;
     // The piece finder's own steps (M8 part 3: where the time goes), summed over its runs.
     for (const [k, v] of Object.entries(r.timings)) if (k !== 'total') timings[`find.${k}`] = (timings[`find.${k}`] ?? 0) + v;
@@ -313,6 +325,34 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
       frame = scaleFrame(W, H, ppm);
     }
   }
+  // The second look for pale pieces (M10 part 4, src/cv/surfaces.ts), left until the scale is right.
+  const look = (r0: FindResult): FindResult => {
+    const t4 = performance.now();
+    const r: FindResult = { ...r0, ...r0.second?.(), second: undefined };
+    timings.second = (timings.second ?? 0) + performance.now() - t4;
+    return r;
+  };
+  res = look(res);
+  let paleScale = false;
+  if (!measured) {
+    // Still no scale. A photo of pale pieces only: the weak outlines, now that all are there.
+    let weak = measureScale(res.pieces, ppm, pitch, share, true);
+    if (weak && weak / ppm > 1 + RESCALE_LIMIT) {
+      // Far off (a phone held closer than usual): detect again, as above.
+      const alt = look(find(weak).res);
+      const again = measureScale(alt.pieces, weak, pitch, share, true);
+      if (again) (({ res, ppm } = { res: alt, ppm: weak }), (weak = again));
+    }
+    paleScale = weak !== null && Math.abs(weak / ppm - 1) <= RESCALE_LIMIT;
+    if (weak && paleScale) {
+      res = rescale(res, ppm / weak);
+      ppm = weak;
+    } else {
+      // Something else than loose pieces: what the second look found much smaller than one is a bit of it (IMG_9128: 11 of them).
+      res = { ...res, pieces: res.pieces.filter((p) => !p.byEdge || p.areaMm2 >= PART_OUTLINE.minShare * pieceAreaMm2) };
+    }
+    frame = scaleFrame(W, H, ppm);
+  }
   // With the scale settled: a "touching pieces" blob that reads as ONE clean piece of a piece's size
   // is one piece (a single piece with long knobs at both ends comes out too long; owner's IMG_9276,
   // 2026-11-08: 4 single pieces were "touching"). Done here, after the scale checks, which rely on
@@ -347,6 +387,7 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
     imgToCatalog: null,
     registered: false,
     isNewFrame: false,
+    paleScale,
     pxPerMm: null,
     inliers: 0,
     rmsMm: 0,
@@ -359,10 +400,11 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
   if (!opts.catalog.length) {
     // The first photo defines the frame. Undo the phone's small tilt, measured from how piece
     // sizes change across the photo (nearer pieces look bigger), so the frame is metric.
-    // (Pieces cut from touching ones are left out: their areas are only as good as the cut.)
+    // (Pieces cut from touching ones are left out: their areas are only as good as the cut; and those
+    // found by their edges, whose outlines run along the cut line, a little outside the print.)
     const Hr =
       levelFromSizes(
-        res.pieces.filter((p) => !p.flags.split),
+        res.pieces.filter((p) => !p.flags.split && !p.byEdge),
         { W, H, zoom: opts.zoom, pxPerMm: ppm },
       ) ?? IDENTITY;
     const pieces = flagPartOutlines(res.pieces.map((p) => mapPiece(p, Hr)));
@@ -374,6 +416,7 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
       imgToCatalog: mulH(Hr, frame.imgToMm),
       registered: true,
       isNewFrame: true,
+      paleScale,
       pxPerMm: ppm,
       inliers: 0,
       rmsMm: 0,
@@ -399,7 +442,7 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
     // The scale estimate was off: detect again at the scale registration measured.
     ppm = ppm / reg.scale;
     ({ frame, res } = find(ppm));
-    res = settle(res);
+    res = settle(look(res));
     const again = register(res.pieces);
     if (!again) return empty();
     reg = again;
@@ -416,6 +459,7 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
     imgToCatalog,
     registered: true,
     isNewFrame: false,
+    paleScale,
     pxPerMm: ppm / reg.scale,
     inliers: reg.inliers.length,
     rmsMm: reg.rmsMm,
@@ -527,6 +571,10 @@ function median(v: number[]): number {
   return s[s.length >> 1] ?? 0;
 }
 
+function quantile(v: number[], q: number): number {
+  return [...v].sort((a, b) => a - b)[Math.min(v.length - 1, Math.floor(q * v.length))]!;
+}
+
 function solve3(A: number[][], b: number[]): number[] | null {
   const M = A.map((r, i) => [...r, b[i]!]);
   for (let c = 0; c < 3; c++) {
@@ -567,14 +615,14 @@ function solveN(A: number[][], b: number[]): number[] | null {
  * the mode of log-area (±0.5, which drops fragments and unflagged pairs), then a trimmed
  * least-squares plane log(area) = c + a·x + b·y — a tilted phone sees nearer pieces bigger, so
  * the mode alone would follow wherever most pieces lie. c ↔ pitch² (a piece's area ≈ its cell's).
- * Null with fewer than 5 single pieces.
+ * Null with fewer than 5 single pieces. `weak`: weak ones count too (see WEAK_SCALE).
  */
-export function measureScale(pieces: FoundPiece[], ppm: number, pitchMm: number, areaShare = 1): number | null {
+export function measureScale(pieces: FoundPiece[], ppm: number, pitchMm: number, areaShare = 1, weak = false): number | null {
   const singles = pieces.filter(
     (p) =>
       !p.flags.cut &&
       !p.flags.clump &&
-      !p.flags.weak &&
+      (weak || !p.flags.weak) &&
       p.areaMm2 > 0 &&
       Math.max(p.sizeMm[0], p.sizeMm[1]) / Math.max(1e-6, Math.min(p.sizeMm[0], p.sizeMm[1])) <= 1.6,
   );
@@ -599,12 +647,16 @@ export function measureScale(pieces: FoundPiece[], ppm: number, pitchMm: number,
   const span = Math.max(1, ...singles.map((p) => Math.hypot(p.centreMm[0], p.centreMm[1])));
   let pts = singles.map((p, i) => ({ x: p.centreMm[0] / span, y: p.centreMm[1] / span, l: logs[i]! })).filter((q) => Math.abs(q.l - mode) < 0.5);
   if (pts.length < 5) return null;
+  if (weak && pts.length < Math.max(WEAK_SCALE.minPieces, WEAK_SCALE.minShare * pieces.filter((p) => !p.flags.cut && !p.flags.clump).length)) return null;
+  const all = pts;
   let c = mode;
   for (let iter = 0; iter < 3; iter++) {
     const fit = pts.length >= 12 ? planeFit(pts) : null;
     const f = fit ?? [median(pts.map((q) => q.l)), 0, 0];
     c = f[0]!;
-    const res = pts.map((q) => q.l - (f[0]! + f[1]! * q.x + f[2]! * q.y));
+    const off = (q: (typeof pts)[number]) => q.l - (f[0]! + f[1]! * q.x + f[2]! * q.y);
+    if (weak) c += quantile(all.map(off), WEAK_SCALE.upper);
+    const res = pts.map(off);
     const mad = median(res.map(Math.abs)) * 1.48 || 1e-6;
     const kept = pts.filter((_, i) => Math.abs(res[i]!) < 2.5 * mad);
     if (kept.length === pts.length || kept.length < 5) break;
@@ -631,7 +683,7 @@ function planeFit(pts: Array<{ x: number; y: number; l: number }>): number[] | n
 }
 
 /** Rescales a result's mm outputs by k (the provisional frame is linear about the image centre). */
-function rescale(r: FindResult, k: number): FindResult {
+function rescale<T extends Pick<FindResult, 'pieces' | 'regions' | 'second'>>(r: T, k: number): T {
   const sc = (v: number[]) => v.map((x) => x * k);
   return {
     ...r,
@@ -643,6 +695,7 @@ function rescale(r: FindResult, k: number): FindResult {
       sizeMm: [p.sizeMm[0] * k, p.sizeMm[1] * k] as Vec2,
     })),
     regions: r.regions.map((g) => ({ ...g, outlineMm: sc(g.outlineMm), areaMm2: g.areaMm2 * k * k })),
+    second: r.second && (() => rescale(r.second!(), k)),
   };
 }
 
