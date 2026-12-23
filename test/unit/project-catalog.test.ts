@@ -492,6 +492,23 @@ describe('re-identification (M5 part 3)', () => {
     expect(afterwards(reaching(12, known), 8, reaching(-4, { weak: true, part: true }), 12)).toMatchObject({ areaMm2: 576, bestPxPerMm: 8, flags: known });
   });
 
+  it('two pieces cut apart in one photo and read as one piece in the next are still two (M10 part 6)', () => {
+    const others = [found(200, 100), found(240, 100), found(280, 100)];
+    const cat = apply([], planMerge([], [found(100, 100, { flags: { split: true } }), found(124, 100, { flags: { split: true } }), ...others], ctx(5, 1)));
+    /** Where rows lie, and how big they are, after a photo that reads what lies from x0 to x1 as one piece, without a word about touching. */
+    const read = (x0: number, x1: number) => {
+      const it = found((x0 + x1) / 2, 100, { outlineMm: [x0, 88, x1, 88, x1, 112, x0, 112], areaMm2: (x1 - x0) * 24, sizeMm: [x1 - x0, 24] });
+      const all = apply(cat, planMerge(cat, [it, ...others], { ...ctx(5, 2), view, gone: [] }));
+      return all.filter((p) => p.table.x < 200).map((p) => [p.table.x, p.areaMm2]);
+    };
+    expect(read(88, 136)).toEqual([
+      [100, 400],
+      [124, 400],
+    ]);
+    // One piece that had been cut in two: its parts are one row then, with the whole outline.
+    expect(read(94, 126)).toEqual([[110, 768]]);
+  });
+
   it('two pieces cut apart in one photo and read as one group in the next stay where they are', () => {
     const cat = apply([], planMerge([], [found(100, 100, { flags: { split: true } }), found(124, 100, { flags: { split: true } })], ctx(4, 1)));
     const group = found(112, 100, { outlineMm: [88, 88, 136, 88, 136, 112, 88, 112], areaMm2: 800, sizeMm: [48, 24], flags: { clump: true } });
@@ -895,10 +912,12 @@ describe('re-identification (M5 part 3)', () => {
     const known = (touching: number) => first(big(100, { clump: true, touching }));
     const flags = (cat: PieceRow[], f: FoundForCatalog, px = 5) => apply(cat, next(cat, [f], {}, px)).map((p) => p.flags);
     expect(flags(known(1), big(101, RIGHT_ONE))).toEqual([RIGHT_ONE]);
-    // One as big as two only in a sharper photo; and never by an outline with a "?", also one that takes in more.
+    // One as big as two only in a sharper photo, and never by an outline with a "?".
     expect(flags(known(2), big(101, RIGHT_ONE))).toEqual([{ clump: true, touching: 2 }]);
     expect(flags(known(2), big(101, RIGHT_ONE), 6)).toEqual([RIGHT_ONE]);
-    expect(flags(known(1), big(101, DOUBTED), 6)).toEqual([{ clump: true, touching: 1 }]);
+    expect(flags(known(2), big(101, DOUBTED), 6)).toEqual([{ clump: true, touching: 2 }]);
+    // One by itself has nothing to spread apart: there a "?" takes the place of the arrows (M10 part 6), unless it takes in more than a piece.
+    expect(flags(known(1), big(101, DOUBTED))).toEqual([DOUBTED]);
     expect(flags(known(1), big(108, DOUBTED, 30), 6)).toEqual([{ clump: true, touching: 1 }]);
     // Moved elsewhere, it is a new row in place of the group's: a group is no piece that could be recognised.
     const cat = known(1);
@@ -963,6 +982,205 @@ describe('re-identification (M5 part 3)', () => {
   it('a part of a piece that is found as well, read as touching pieces, is nothing new (M10 part 5)', () => {
     const cat = first(one(88));
     expect(next(cat, [one(88), box(90, 104, { clump: true, touching: 1 }, 90)])).toMatchObject({ added: [], skipped: 1 });
+  });
+
+  it('says what each spot with touching pieces holds: the known ones, about how many others, and whether all are told apart (M10 part 6)', () => {
+    const cat = first(one(88), one(112), one(300));
+    const nameOf = (list: PieceRow[], id: string) => list.find((p) => p.id === id)!.table.x;
+    /** Per spot: which outline of the photo, the middles of the known pieces in it, how many others, and whether nothing is left to tell apart. */
+    const spots = (list: PieceRow[], seen: FoundForCatalog[], more: object = {}) =>
+      next(list, seen, more).spots.map((s) => [s.found, s.known.map((id) => nameOf(list, id)).sort(), s.rest, s.clear]);
+    expect(spots(cat, [one(300), some(2, 88)])).toEqual([[1, [100, 124], 0, true]]);
+    // A third one beside them: not known, or cut out of the outline (then it has a row of its own).
+    expect(spots(cat, [one(300), some(3, 88)])).toEqual([[1, [100, 124], 1, false]]);
+    const part = one(136, { split: true });
+    expect(spots(cat, [one(300), some(3, 88), part])).toEqual([[1, [100, 124], 0, true]]);
+    expect(rows(apply(cat, next(cat, [one(300), some(3, 88), part])))).toEqual([
+      [100, 1],
+      [124, 1],
+      [148, 1],
+      [312, 1],
+    ]);
+    // Two that nobody knows, for the first time and again; and those cut off by the photo's edge, which aren't used.
+    expect(spots(cat, [one(300), some(2, 200)])).toEqual([[1, [], 2, false]]);
+    expect(spots([...cat, ...first(some(2, 200))], [some(2, 200)])).toEqual([[0, [], 2, false]]);
+    expect(spots(cat, [one(300), box(200, 248, { clump: true, touching: 2, cut: true })])).toEqual([]);
+    // All known, but one was pushed against the other: its outline there is not where its row says.
+    expect(spots(first(one(88), one(130), one(300)), [one(300), some(2, 88)])).toEqual([[1, [100, 142], 0, false]]);
+    // About a piece big in the place of a known one is that piece, wherever in its spot it lies now.
+    expect(spots(cat, [one(300), box(87, 113, { clump: true, touching: 1 })])).toEqual([[1, [100], 0, true]]);
+    // A bit of a piece that is found as well holds nothing.
+    expect(spots(cat, [one(88), box(90, 104, { clump: true, touching: 1 }, 90)])).toEqual([[1, [], 0, true]]);
+    // Only a part of a known group's spot in the photo: what lies there is of that group.
+    const four = first(some(4, 88), one(184));
+    expect(spots(four, [some(3, 136, 208)], { view: rightPart })).toEqual([[0, [196], 2, false]]);
+  });
+
+  /** The picture of a seed, `off` by so much from the one with 0 (that is what the two cost). */
+  const picture = (seed: number, off = 0): FoundForCatalog['patch'] => ({
+    blob: new Blob([]),
+    flats: [false, false, false, false],
+    sure: true,
+    fp: fp(seed).map((v, i) => (i < 48 && i % 3 === 0 ? v + off : v)),
+  });
+  /** A piece by itself with its picture, and one cut out of touching ones. */
+  const like = (x0: number, patch: FoundForCatalog['patch']) => ({ ...one(x0), patch });
+  const part = (x0: number, patch: FoundForCatalog['patch']) => ({ ...one(x0, { split: true, checked: true }), patch });
+
+  it('pieces cut out of touching ones: known from elsewhere, new, or not to be told, and then they stay in their group (M10 part 6)', () => {
+    const known = first(like(88, picture(1)), like(320, picture(2)), like(360, picture(3)));
+    const [two, three] = [320, 360].map((x0) => known.find((p) => p.table.x === x0 + 12)!);
+    /** Pieces 2 and 3 aren't at their places any more; two pieces touch elsewhere, the photo's outlines 2 and 3. */
+    const seen = (a: FoundForCatalog['patch'], b: FoundForCatalog['patch'], cat = known) => {
+      const plan = next(cat, [like(88, picture(1)), some(2, 200), part(200, a), part(224, b)], { gone: [two!.id, three!.id] });
+      const { moved, missing, pending, added, spots } = plan;
+      return {
+        plan,
+        is: { moved, missing, pending, added: added.map((p) => piecesIn(p.flags)), rest: spots[0]!.rest, clear: spots[0]!.clear, unsure: spots[0]!.unsure },
+      };
+    };
+    const told = { rest: 0, clear: true, unsure: [] };
+    // Like none of them: both are new, and nothing is left of the group.
+    const fresh = seen(picture(8), picture(9));
+    expect(fresh.is).toEqual({ moved: 0, missing: 2, pending: 0, added: [1, 1], ...told });
+    expect(rows(apply(known, fresh.plan))).toEqual([
+      [100, 1],
+      [212, 1],
+      [236, 1],
+    ]);
+    // The first one is piece 2, pushed there.
+    const moved = seen(picture(2, 14), picture(9));
+    expect(moved.is).toEqual({ moved: 1, missing: 1, pending: 0, added: [1], ...told });
+    expect(moved.plan.updates.find((u) => u.id === two!.id)).toMatchObject({ status: 'table', table: { x: 212 } });
+    // It may be: it stays in the group, whose row stands for it alone, and there is nothing to check.
+    const unsure = seen(picture(2, 16), picture(9));
+    expect(unsure.is).toEqual({ moved: 0, missing: 2, pending: 0, added: [1, 1], rest: 1, clear: false, unsure: [2] });
+    expect(rows(apply(known, unsure.plan))).toEqual([
+      [100, 1],
+      [224, 'group of 1'],
+      [236, 1],
+    ]);
+    // So it does where two pieces are as good, or no picture can be compared, whatever its outline looks like; also when they went earlier.
+    const alike = known.map((p) => (p.id === three!.id ? { ...p, patch: { ...p.patch!, fp: fp(2) } } : p));
+    const earlier = known.map((p): PieceRow => (p.id === known[0]!.id ? p : { ...p, status: 'missing' }));
+    expect(seen(picture(2, 5), picture(9), alike).is).toMatchObject({ moved: 0, unsure: [2] });
+    const blank = next(known, [like(88, picture(1)), like(360, picture(3)), some(2, 200), part(200, picture(8)), part(224, null)], { gone: [two!.id] });
+    expect(blank).toMatchObject({ moved: 0, missing: 1, pending: 0, spots: [{ rest: 1, unsure: [4] }] });
+    expect(seen(picture(2, 16), picture(3, 16), earlier).is).toEqual({ moved: 0, missing: 0, pending: 0, added: [2], rest: 2, clear: false, unsure: [2, 3] });
+    // Less alike than that it is a new one, where a piece by itself would still pass for the known one.
+    expect(seen(picture(2, 19), picture(9)).is).toEqual({ moved: 0, missing: 2, pending: 0, added: [1, 1], ...told });
+    expect(next(known, [like(200, picture(2, 19))], { gone: [two!.id] })).toMatchObject({ moved: 1, added: [] });
+    // Spread apart, it is recognised, and the group goes.
+    const list = apply(known, unsure.plan);
+    const apart = planMerge(list, [like(88, picture(1)), like(180, picture(2)), like(224, picture(9))], { ...ctx(5, 3), view, gone: [] });
+    expect(rows(apply(list, apart))).toEqual([
+      [100, 1],
+      [192, 1],
+      [236, 1],
+    ]);
+    expect(apart).toMatchObject({ moved: 1, added: [], ungrouped: 1 });
+  });
+
+  it('a new piece put down against another one is not a known one that lies among touching ones elsewhere (M10 part 6)', () => {
+    const cat = first(like(88, picture(1)), like(112, picture(2)), like(320, picture(3)));
+    for (const off of [0, 5, 13]) {
+      // It looks like the first of the two that touch, which are read as one outline: they are known, so nothing is cut there.
+      const plan = next(cat, [some(2, 88), some(2, 320), part(344, picture(1, off))]);
+      expect(plan).toMatchObject({
+        moved: 0,
+        missing: 0,
+        pending: 0,
+        spots: [
+          { rest: 0, clear: true },
+          { rest: 0, clear: true, unsure: [] },
+        ],
+      });
+      expect(rows(apply(cat, plan))).toEqual([
+        [100, 1],
+        [124, 1],
+        [332, 1],
+        [356, 1],
+      ]);
+    }
+    // With that spot empty it is that one.
+    const away = next(cat, [like(112, picture(2)), some(2, 320), part(344, picture(1, 5))], { gone: [cat.find((p) => p.table.x === 100)!.id] });
+    expect(away).toMatchObject({ moved: 1, missing: 0, added: [] });
+  });
+
+  it('a new piece put down against another one is hardly one that has been gone for longer (M10 part 6)', () => {
+    const start = first(like(88, picture(1)), like(320, picture(2)));
+    const photo = (cat: PieceRow[], now: number, ...more: FoundForCatalog[]) => {
+      const plan = planMerge(cat, [like(88, picture(1)), ...more], { ...ctx(5, now), view, gone: now === 2 ? [start.find((p) => p.table.x === 332)!.id] : [] });
+      return { plan, cat: apply(cat, plan) };
+    };
+    const pair = (off: number) => [some(2, 200), part(200, picture(2, off)), part(224, picture(9))];
+    const left = photo(start, 2).cat;
+    // The photo before this one was the first without it: it may be that one. Two photos later it is a new one, unless it is clearly that one.
+    expect(photo(left, 3, ...pair(16)).plan).toMatchObject({ moved: 0, pending: 0, spots: [{ rest: 1, unsure: [2] }] });
+    const later = photo(left, 3).cat;
+    const fresh = photo(later, 4, ...pair(16));
+    expect(fresh.plan).toMatchObject({ moved: 0, pending: 0, spots: [{ rest: 0, clear: true, unsure: [] }] });
+    expect(rows(fresh.cat)).toEqual([
+      [100, 1],
+      [212, 1],
+      [236, 1],
+    ]);
+    expect(photo(later, 4, ...pair(8)).plan).toMatchObject({ moved: 1, pending: 0, spots: [{ rest: 0, unsure: [] }] });
+  });
+
+  it('an unsure one stays counted beside a piece that is back in its place, and beside a group at the photo’s edge (M10 part 6)', () => {
+    const cat = first(like(88, picture(1)), like(200, picture(2)), like(320, picture(3)));
+    const gone = cat.filter((p) => p.table.x > 200).map((p) => p.id);
+    const without = apply(cat, next(cat, [like(88, picture(1))], { gone }));
+    expect(rows(without)).toEqual([[100, 1]]);
+    // Half of the outline is the one that is back: what else is in it is no bit of that one.
+    const both = planMerge(without, [like(88, picture(1)), some(2, 200), part(200, picture(2)), part(224, picture(3, 16))], { ...ctx(5, 3), view, gone: [] });
+    expect(both).toMatchObject({ moved: 0, pending: 0, skipped: 0, spots: [{ rest: 1, clear: false, unsure: [3] }] });
+    expect(rows(apply(without, both))).toEqual([
+      [100, 1],
+      [212, 1],
+      [224, 'group of 1'],
+    ]);
+    // A known group that the photo shows in part, both of its pieces cut out now; the third one beside it is unsure.
+    const edge = apply(
+      without.filter((p) => p.table.x !== 212),
+      next([], [some(2, 224)]),
+    );
+    const upTo: Vec2[] = [
+      [0, 0],
+      [273, 0],
+      [273, 300],
+      [0, 300],
+    ];
+    const plan = planMerge(edge, [like(88, picture(1)), some(3, 200), part(200, picture(3, 16)), part(224, picture(8)), part(248, picture(9))], {
+      ...ctx(5, 3),
+      view: upTo,
+      gone: [],
+    });
+    expect(plan).toMatchObject({ added: [], removed: [], pending: 0, spots: [{ known: [], rest: 1, clear: false, unsure: [2] }] });
+  });
+
+  it('a piece to check that this photo settles goes by the name of the piece it is, also in a spot with touching ones (M10 part 6)', () => {
+    // It may be the one from 600 or the one from 700; then the one at 600 is seen in its place, while it touches a new one itself.
+    const cat = apply([], planMerge([], [withFp(100, 100, 1), withFp(600, 100, 7), withFp(700, 100, 7)], ctx(4.5, 1)));
+    const cat2 = apply(cat, planMerge(cat, [withFp(100, 100, 1), withFp(250, 200, 7)], { ...ctx(4, 2), view }));
+    const waits = cat2.find((p) => p.status === 'pending')!;
+    const wide: Vec2[] = [
+      [0, 0],
+      [800, 0],
+      [800, 300],
+      [0, 300],
+    ];
+    const touching = found(262, 200, {
+      outlineMm: [238, 188, 286, 188, 286, 212, 238, 212],
+      areaMm2: 1152,
+      sizeMm: [48, 24],
+      flags: { clump: true, touching: 2 },
+    });
+    const plan = planMerge(cat2, [withFp(100, 100, 1), touching, withFp(600, 100, 7)], { ...ctx(4, 3), view: wide, gone: [] });
+    const from700 = cat.find((p) => p.table.x === 700)!.id;
+    expect(plan.merged).toEqual([{ from: waits.id, into: from700 }]);
+    expect(plan.spots).toMatchObject([{ found: 1, known: [from700], rest: 1, clear: false }]);
   });
 
   it('touching pieces already known are those pieces; a fragment of a matched piece is not a new piece', () => {

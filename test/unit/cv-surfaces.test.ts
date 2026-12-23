@@ -9,7 +9,7 @@ import { closedAreas, markBuilt, near, pieceSurfaces, plainThings, smoothTable, 
 import type { SmallRgb } from '../../src/cv/tableModel';
 import type { Vec2 } from '../../src/project/types';
 import { cvCounters } from '../../src/cv/scope';
-import { outlineOverlap } from '../../src/project/catalog';
+import { outlineOverlap } from '../../src/geo/outlines';
 import { getCv, type Cv } from '../helpers/cv';
 import {
   asSmall,

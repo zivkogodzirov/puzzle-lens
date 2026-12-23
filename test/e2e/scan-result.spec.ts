@@ -343,6 +343,11 @@ test('the result sheet: titles and lines; See where they go, Take another, See p
   expect(lines.some((l) => /spots? where pieces touch .*spread them apart/.test(l))).toBe(true);
   expect(lines.at(-1)).toMatch(/^Quick scan done/);
   await bigEnough(page, ['result-see-table', 'result-another', 'result-see-photo', 'scan-note-close']);
+  // The photo has that mark, too. (Not when it is scanned again, below: by then those pieces are told apart, M10 part 6.)
+  await page.getByTestId('result-see-photo').click();
+  await expect(page.getByTestId('photo-legend')).toContainText('Touching');
+  await page.getByTestId('photo-done').click();
+  await expect(note).toBeVisible();
   // While it is open, the dock is under it; "Take another" closes it in one tap and the shutter is free again.
   await page.screenshot({ path: test.info().outputPath('sheet-found.png') });
   await page.getByTestId('result-another').click();
@@ -365,7 +370,7 @@ test('the result sheet: titles and lines; See where they go, Take another, See p
   const viewer = page.getByTestId('photo-result');
   await expect(viewer).toBeVisible();
   await expect(note).toHaveCount(0);
-  await expect(page.getByTestId('photo-legend')).toContainText('Touching');
+  await expect(page.getByTestId('photo-legend')).toContainText('Fine');
   await bigEnough(page, ['photo-done', 'overlay-legend-open']);
   await page.getByTestId('photo-done').click();
   await expect(viewer).toHaveCount(0);

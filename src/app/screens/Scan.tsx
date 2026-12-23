@@ -17,12 +17,13 @@ import { FREE_RULES, markerCentres, type CaptureKind } from '../../scan/autoCapt
 import { currentPieceList, piecesAfterMerge, readPieceList, writeMerge, type PieceList } from '../../scan/pieceReads';
 import { applyH, invertH } from '../../geo/homography';
 import { db } from '../../db/db';
-import type { Grid, PhotoQuality, PieceRow, Project, SnapRow, Vec2 } from '../../project/types';
+import type { Grid, Mat3, PhotoQuality, PieceRow, Project, SnapRow, Vec2 } from '../../project/types';
 import type { FoundPiece } from '../../cv/pieceFinder';
 import { coinById, MK_COINS, type CoinType } from '../../cv/coin';
 import { DEFAULT_PITCH_MM } from '../../cv/pieceFinder';
 import { REAL_PIECE_AREA_SHARE } from '../../cv/scanMarkerless';
 import { CoverageMap, PhotoResult, type OutlineFlag } from '../components/ScanMaps';
+import { shownCounts, shownOutlines, shownPieces, type ShownPiece } from '../photoPieces';
 import type { FinishedCheck, FreeScanReply } from '../../shared/apis';
 import { logError, logInfo } from '../../log/logger';
 import { errorWords } from './puzzle/shared';
@@ -45,6 +46,9 @@ import { IconButton } from '../ui/Button';
 import { Sheet } from '../ui/Sheet';
 
 const SCAN_TIMEOUT_MS = 120_000;
+
+/** An outline on the photo of the result ("See photo"), in the preview's px. */
+type PhotoOutline = { points: number[]; flag: OutlineFlag };
 
 /** One scan photo's result, whichever way it was placed (markers or pieces). */
 interface Unified {
@@ -182,7 +186,7 @@ export function ScanScreen() {
   const [lastPhoto, setLastPhoto] = useState<{
     url: string;
     size: { width: number; height: number };
-    outlines: Array<{ points: number[]; flag: OutlineFlag }>;
+    outlines: PhotoOutline[];
   } | null>(null);
   // The photo viewer, and whether it was opened from the result sheet (Done then shows the sheet again).
   const [showPhoto, setShowPhoto] = useState<boolean | 'sheet'>(false);
@@ -372,6 +376,7 @@ export function ScanScreen() {
     const zoom = meta.zoom >= 1.5 ? 2 : 1;
     // This photo's outlines can be shown ("See photo").
     let photo = false;
+    let outlinesOf: ((shown: ShownPiece[], imgToTable: Mat3 | null) => PhotoOutline[]) | null = null;
     try {
       const reader = readerWorker();
       const info = await reader.ready;
@@ -396,6 +401,7 @@ export function ScanScreen() {
             status: p.status,
             // A piece that isn't found may just have been missed: the scan looks whether its spot is empty.
             outlineMm: p.outlineMm,
+            flags: { clump: p.flags.clump },
           }));
         stage('find');
         const f = await Promise.race([
@@ -429,21 +435,15 @@ export function ScanScreen() {
           `${kind} photo (no markers): ${f.pieces.length} pieces, ${f.registered ? `placed by ${f.inliers} pieces (±${f.rmsMm.toFixed(1)} mm)` : f.isNewFrame ? 'first photo' : 'not placed'} in ${Math.round(f.ms)} ms`,
           { timings: f.timings, confidence: f.confidence },
         );
+        // The outlines on the photo: as found, and again below once its pieces are on the list.
+        outlinesOf = (shown, imgToTable) => [
+          ...f.regionsPreview.map((g) => ({ points: g.points, flag: g.kind })),
+          ...shownOutlines(shown, f.outlinesPreview, imgToTable && { imgToTable, scale: f.previewSize.width / f.width }),
+        ];
+        const outlines = f.finished ? finishedOutlines(f.finished) : outlinesOf(shownPieces(f.pieces), null);
         setLastPhoto((old) => {
           if (old) URL.revokeObjectURL(old.url);
-          return {
-            url: URL.createObjectURL(f.preview),
-            size: f.previewSize,
-            outlines: f.finished
-              ? finishedOutlines(f.finished)
-              : [
-                  ...f.regionsPreview.map((g) => ({ points: g.points, flag: g.kind })),
-                  ...f.outlinesPreview.map((pts, i) => ({
-                    points: pts,
-                    flag: (f.pieces[i]!.flags.clump ? 'clump' : f.pieces[i]!.flags.weak ? 'weak' : 'ok') as OutlineFlag,
-                  })),
-                ],
-          };
+          return { url: URL.createObjectURL(f.preview), size: f.previewSize, outlines };
         });
         photo = true;
         if (f.finished) {
@@ -708,31 +708,24 @@ export function ScanScreen() {
       if (scaleChanged) setSnaps(snapsOfBatch(next, await db().snaps.where('projectId').equals(project.id).toArray()));
       else setSnaps((s) => [...s, snap]);
       if (plan.moved || plan.missing) logInfo('scan', `Moved pieces recognised: ${plan.moved}; no longer at their spot: ${plan.missing}`);
-      const flagged = (f: 'clump' | 'part') => r.pieces.filter((p) => p.flags[f]).length;
-      const part = flagged('part');
-      // M10 split: an outline of touching pieces counts as the pieces it holds (about, by size).
-      const held = piecesHeld(r.pieces.filter((p) => !p.flags.cut));
-      const inClumps = piecesHeld(r.pieces.filter((p) => !p.flags.cut && p.flags.clump)).total;
+      // M10 part 6: what the photo shows, now that its pieces are on the list: on the card, and as its outlines ("See photo").
+      const shown = shownPieces(r.pieces, plan.spots, new Map(all.map((p) => [p.id, p])));
+      const outlines = outlinesOf?.(shown, r.imgToTable);
+      if (outlines) setLastPhoto((old) => old && { ...old, outlines });
+      const counts = shownCounts(shown);
       // M10 fix: new pieces counted the same way (review 2026-11-11: "Found about 68" beside "51 new, 17 seen before" on a first photo).
       const addedHeld = piecesHeld(plan.added);
       // M10 part 5: without the pieces that known groups of touching ones stood for until now: spread apart, they have rows of their own.
       const addedNew = Math.max(0, addedHeld.total - plan.ungrouped);
       // A close-up's pieces are the rows it changed: touching ones count here too, or it would have more new pieces than pieces.
       const readHeld = piecesHeld([...plan.updates.filter((p) => p.status !== 'missing'), ...plan.added]);
-      const inPhoto = kind === 'overview' ? held : readHeld;
       report(
         piecesResult({
           kind,
-          count: inPhoto.total,
-          about: inPhoto.extra > 0,
-          inClumps,
+          ...counts,
+          ...(kind === 'detail' ? { count: readHeld.total, about: readHeld.extra > 0 } : {}),
           added: addedNew,
           addedAbout: addedNew > 0 && addedHeld.extra > 0,
-          ready: r.pieces.filter((p) => !p.flags.cut && !p.flags.clump && !p.flags.weak).length,
-          clumps: flagged('clump'),
-          // Those with a "?" on the photo: a touching group has its own mark.
-          faint: r.pieces.filter((p) => p.flags.weak && !p.flags.clump && !p.flags.part).length,
-          part,
           back: plan.back,
           moved: plan.moved,
           pending: plan.pending,
@@ -1085,7 +1078,7 @@ export function finishedLines(fin: FinishedCheck, project: Pick<Project, 'grid' 
 }
 
 /** The puzzle's frame and a red square on each gap, for the photo result. */
-function finishedOutlines(fin: FinishedCheck): Array<{ points: number[]; flag: OutlineFlag }> {
+function finishedOutlines(fin: FinishedCheck): PhotoOutline[] {
   const c = fin.cornersPreview;
   const side = Math.min(Math.hypot(c[1]![0] - c[0]![0], c[1]![1] - c[0]![1]) / fin.cols, Math.hypot(c[3]![0] - c[0]![0], c[3]![1] - c[0]![1]) / fin.rows);
   const h = side * 0.45;

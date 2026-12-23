@@ -1,9 +1,9 @@
 /**
- * What changes on the table between two photos (M10 part 5), the whole way through the app: what the Scan screen sends to the photo
- * helper (the known outlines) and what it does with the answer. Pieces taken away: the second photo shows their spots empty, so they are
- * no longer on the list, a pale piece as well as a dark one, also from a little further away. Touching pieces spread apart: single pieces
- * on the list, without the group. The rules themselves: test/unit/cv-outline-check.test.ts, cv-scan-pale.test.ts and
- * project-catalog.test.ts.
+ * What changes on the table between two photos (M10 parts 5 and 6), the whole way through the app: what the Scan screen sends to the
+ * photo helper (the known outlines) and what it does with the answer. Pieces taken away: the second photo shows their spots empty, so they
+ * are no longer on the list, a pale piece as well as a dark one, also from a little further away. New pieces that touch: told apart, on the
+ * list and on the photo. Touching ones that couldn't be told apart, spread apart later: single pieces on the list, without the group. The
+ * rules themselves: test/unit/cv-outline-check.test.ts, cv-scan-pale.test.ts, cv-touching-later.test.ts and project-catalog.test.ts.
  */
 import type { Page } from '@playwright/test';
 import { createCanvas } from '@napi-rs/canvas';
@@ -108,20 +108,59 @@ test.describe('the table changes between two photos', () => {
     await expect(page.getByTestId('scan-count')).toHaveText('28 pieces found');
   });
 
+  /** The outlines on the photo, in all and those of touching pieces. */
+  const drawn = async (page: Page) => {
+    await page.getByTestId('result-see-photo').click();
+    const all = page.locator('[data-testid="photo-result"] polygon.res-outline');
+    await expect(all.first()).toBeVisible();
+    const n = [await all.count(), await page.locator('[data-testid="photo-result"] polygon.res-clump').count()];
+    await page.getByTestId('photo-done').click();
+    return n;
+  };
+
+  test('new pieces that touch each other or a known one: told apart, on the list and on the photo', async ({ page }) => {
+    await openScan(page, 'e2e-touch');
+    const note = page.getByTestId('scan-note');
+    await choose(page, 1, photo({ 7: null, 8: null, 14: null }, [0, 0], 2));
+    await expect(note).toContainText('Found 27 pieces', { timeout: 150_000 });
+
+    // The knob of one against the other's side; and a third one's against the side of the known piece 21.
+    const [x, y] = AT[8]!;
+    const [u, v] = AT[21]!;
+    await choose(page, 2, photo({ 7: [u - 88, v], 8: [x, y], 14: [x + 88, y] }, [15, 10], 2));
+    await expect(note).toContainText('Found 30 pieces', { timeout: 60_000 });
+    await expect(note).toContainText('3 new, 27 seen before');
+    await expect(note).not.toContainText('pieces touch');
+    await expect.poll(() => saved(page, 'e2e-touch')).toEqual([30, 0, 30]);
+    expect(await drawn(page)).toEqual([30, 0]);
+
+    // Also with a piece gone (a dark one, put into the puzzle): the pale piece 25, pushed against piece 23 from across the table, is known again.
+    const [s, t] = AT[23]!;
+    await choose(page, 3, photo({ 7: [u - 88, v], 8: [x, y], 14: [x + 88, y], 26: null, 25: [s - 88, t] }, [-10, 5], 2));
+    await expect(note).toContainText('Found 29 pieces', { timeout: 60_000 });
+    await expect(note).toContainText('0 new, 29 seen before');
+    await expect(note).toContainText('1 piece was moved');
+    await expect(note).toContainText('1 piece is no longer where it was');
+    await expect(note).not.toContainText('pieces touch');
+  });
+
   test('two touching pieces spread apart: single pieces, and the group is off the list', async ({ page }) => {
     await openScan(page, 'e2e-spread');
     const note = page.getByTestId('scan-note');
     await choose(page, 1, photo({ 7: null, 8: null, 14: null }, [0, 0], 2));
     await expect(note).toContainText('Found 27 pieces', { timeout: 150_000 });
 
-    // Two more dark ones, the knob of one against the other's side. (A later photo of a scan doesn't cut touching pieces apart.)
+    // Two more dark ones, the knob of one against the other's side; and a dark one is taken away. All look alike: it could be one of these
+    // two, so they stay together.
     const [x, y] = AT[7]!;
-    await choose(page, 2, photo({ 7: null, 8: [x, y], 14: [x + 88, y] }, [0, 0], 2));
-    await expect(note).toContainText('Found about 29 pieces', { timeout: 60_000 });
+    await choose(page, 2, photo({ 7: null, 8: [x, y], 14: [x + 88, y], 26: null }, [0, 0], 2));
+    await expect(note).toContainText('Found about 28 pieces', { timeout: 60_000 });
     await expect(note).toContainText('1 spot where pieces touch');
-    await expect.poll(() => saved(page, 'e2e-spread')).toEqual([28, 1, 28]);
+    await expect(note).toContainText('1 piece is no longer where it was');
+    await expect.poll(() => saved(page, 'e2e-spread')).toEqual([27, 1, 28]);
+    expect(await drawn(page)).toEqual([27, 1]);
 
-    // Both pushed 11 mm away from there.
+    // Both pushed 11 mm away from there, and that one is back in its place.
     await choose(page, 3, photo({ 7: null, 8: [x - 44, y], 14: [x + 132, y] }, [15, 10], 2));
     await expect(note).toContainText('Found 29 pieces', { timeout: 60_000 });
     await expect(note).not.toContainText('no longer where');

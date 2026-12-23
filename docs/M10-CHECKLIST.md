@@ -6,9 +6,30 @@ The steps for the newest part are also inside the app: tap the round **🧪** bu
 
 1. On Wi-Fi, open the app and leave it open for about 15 seconds. When the banner **"A new version of Puzzle Lens is ready"** shows, tap **Reload**.
 2. No banner? Close the app completely (swipe it up and away), open it again and wait again.
-3. Tap **🧪**: the page must start with **"M10, part 5"**. If it doesn't, send me a screenshot of **Settings** (the version is there).
+3. Tap **🧪**: the page must start with **"M10, part 6"**. If it doesn't, send me a screenshot of **Settings** (the version is there).
 
 (Parts 1 to 4 reached your iPhone together on 2026-12-22: until then one small file was missing on the website, my mistake.)
+
+## Part 6: two arrows only where pieces touch
+
+**New:** the dashed outline with **two arrows** now means that pieces really touch there and the app can't tell them apart. A second photo tells touching pieces apart, too, and doesn't mark pieces any more that the app already knows one by one. What the photo's edge cuts off (a part of the box, the table's edge) has no mark. The card and **See photo** always say the same.
+
+**Why:** most of these marks were wrong. Of the 25 on your 11 skyline photos only 5 were on touching pieces, and the later photos of the same table had even more of them.
+
+**How:** a group is cut apart when every part is clearly a whole piece, by its corners and sides, also when the group's size fits neither two nor three pieces well. An outline about one piece big has nothing to spread apart: it is one piece, or its line is wrong ("?"). On a later photo the app compares each group with the pieces it knows there. When pieces have left the table, it looks at each touching piece by itself: only one that may be one of those that have just left stays in its group until you spread it apart.
+
+**Measured on your photos:** marks 25 → 1 on the 11 skyline photos, and 150 → 7 on 28 later photos of the same tables. Hand-counted, outlined one by one: skyline 1,293 → 1,307 of 1,316, your 11 older photos 276 → 290 of 489. (In the piles on three of the older photos, 6 pieces that a touching group had counted before aren't counted any more.)
+
+Tap **Whole table** above the big button before every photo here (after the first photo the app changes to Close-ups by itself).
+
+1. In a puzzle with nothing scanned yet, spread about 40 pieces a little apart. Push **3 pairs** together so that they just touch, and lay the box so that only a corner of it is in the photo. Take one photo from straight above.
+2. **See photo**: does each of the 6 touching pieces have an outline of its own? Is there no outline with two arrows on the box or at the photo's edge?
+3. Leave everything where it is. Put down **4 new pieces**: 2 that touch each other, and 2 that each touch a piece already there. Take another photo. Does the card say **"4 new"**? Does each have an outline of its own?
+4. Take **3 pieces** off the table, as if they went into the puzzle. Put down **2 more new ones** that touch each other, **not where the 3 lay**. Take another photo. Does the card say **"3 pieces are no longer where they were"**, and do the 2 new ones have outlines of their own? (With pale pieces that look alike it goes differently now and then: two arrows, or one is called "moved".)
+5. Push about 8 pieces into a tight heap and take another photo. Now two arrows are right there. Spread the heap apart and take one more: are the arrows gone, and is the number of pieces at the top of the **Table** tab right again, or within one or two of it?
+6. Send a screenshot of any two arrows where nothing touches, and of any touching pieces that share one outline without arrows.
+
+**Still to do:** a new piece that looks much like one that left the table is sometimes taken for that one (the number of pieces is right all the same). Some groups can't be cut into whole pieces yet (four pieces on IMG_9379). Print and edges of the box are still taken for a piece now and then.
 
 ## Part 5: fewer yellow "?" marks
 

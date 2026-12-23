@@ -1,4 +1,10 @@
-# M10, part 5: fewer yellow "?" marks (and M10 parts 1–4, M9 parts 1–6, M8 parts 1, 3 and 4, M7, M6, M5, still to check)
+# M10, part 6: two arrows only where pieces touch (and M10 parts 1–5, M9 parts 1–6, M8 parts 1, 3 and 4, M7, M6, M5, still to check)
+
+**New in M10 part 6:** a dashed outline with **two arrows** now means that pieces really touch there and the app can't tell them apart. Until now most of these marks were wrong. Of the 25 on your 11 skyline photos only 5 were on touching pieces; the others were on single pieces, on the box and at the photo's edge. Now **1 mark is left, on four pieces that do touch**. I counted by hand again: outlined one by one **1,293 → 1,307 of 1,316** pieces, and none was lost.
+
+**A second photo tells touching pieces apart, too.** Until now the app did that only on the first photo of a table. On a later one it marked them again, even pieces that it already knew one by one: 28 later photos of your skyline tables had 150 marks. Now they have 7. New pieces that you put down touching each other, or touching one that is already there, get their own outlines, also after pieces have left the table for the puzzle. (Only a touching piece that looks much like one that has just left keeps its two arrows: it may be that very piece. Spread apart, the app can tell. And when you tap a piece's **It fits** as it goes into the puzzle, the app never takes a new one for it.)
+
+**The card and "See photo" say the same now.** What the photo's edge cuts off (a part of the box, the table's edge) has no mark any more, because the app doesn't use it anyway. And an outline that is just wrong, with nothing to spread apart, has a "?" instead of the arrows.
 
 **New in M10 part 5:** a yellow **"?"** now means that something is really wrong. Until now the app put one on every pale piece, just for its colour, even when its outline was perfect. At the same time outlines that did miss a knob or a corner often had none. Now the app looks at what lies around each outline, and gives a "?" only where a part of the piece sticks out of it, or where the line runs out over the table. I checked every outline on your 11 skyline photos by eye (about 1,300 pieces), read on the Mac with the same browser engine as your iPhone's: **650 → 115 marks, and 111 of these 115 outlines really are wrong.** So about 1 piece in 11 has a "?" now, not every second one. The app finds exactly the same pieces as before, with the same outlines.
 
@@ -54,6 +60,17 @@ These steps are for version **{version}** (Settings shows the version).
 1. If a banner says a new version is ready, tap **Reload** first, then open this 🧪 Test tab again.
 2. Lay your leftover pieces on the table, then open *The Kiss* → **Scan pieces** → take an **overview photo** (the live view compares the camera with your newest scan photo, so the pieces must still lie where they were photographed). The pieces under **Pieces** should show their spots among your holes, as in M4.
 
+## M10 part 6: two arrows only where pieces touch
+**Tap "Whole table" above the big button before every photo here:** after the first photo the app changes to Close-ups by itself.
+1. Take a puzzle with nothing scanned yet (or make a new one). Spread about 40 skyline pieces on your cream table, a little apart. Then push **3 pairs** together so that they just touch. Lay the box so that only a corner of it is in the photo.
+2. Tap the **camera button**, then **Whole table**, and take one photo from straight above. Tap **See photo**. Does each of the 6 touching pieces have an outline of its own?
+3. Look at the box and at the edge of the same photo. Is there no outline with **two arrows** there?
+4. Tap **Done**, then **Take another**, then **Whole table**. Leave everything where it is. Put down **4 new pieces**: 2 that touch each other, and 2 that each touch a piece already there. Take another photo. Does the card say **"4 new"**? Does each of the 4 have an outline of its own under **See photo**?
+5. Take **3 pieces** off the table, as if they went into the puzzle. Put down **2 more new ones** that touch each other, **not where the 3 lay**. Take another photo. Does the card say **"3 pieces are no longer where they were"**? Do the 2 new ones have outlines of their own? (With pale pieces that look alike it goes differently now and then: two arrows on the new ones, or the card calls one of them "moved" and says 2 pieces instead of 3.)
+6. Now push about 8 pieces together into a tight heap and take another photo. Two arrows are right there: does the heap have them (or an outline for each piece)?
+7. Spread the heap apart and take one more photo. Are the arrows gone, and is the number of pieces at the top of the **Table** tab right again, or within one or two of it?
+8. Send me a screenshot of any two arrows where nothing touches, and of any touching pieces that share one outline without arrows.
+
 ## M10 part 5: fewer "?" marks
 You can use the same pieces for the steps after these. **Tap "Whole table" above the big button before every photo here:** after the first photo the app changes to Close-ups by itself.
 1. Spread about 50 pieces of the skyline puzzle on your cream table, a little apart, **with plenty of white and pinkish sky pieces**. Tap the **camera button**, then **Whole table**. Take one photo from straight above.
@@ -61,10 +78,9 @@ You can use the same pieces for the steps after these. **Tap "Whole table" above
 3. Tap **See photo** and zoom in on each dashed outline with a yellow **"?"**. Is something really wrong there: a knob, a corner or a half outside the line, or something else inside it?
 4. Zoom in on about 10 pale pieces with a **solid** line. Does the line go all the way round each piece?
 5. Tap **Done**, then **Take another**, then **Whole table**. Leave the pieces where they are. Hold the phone a hand's width further to one side, so that the lamp shines on the pieces from another direction, and take a second photo. Open the **Table** tab. Are there fewer "?" than before? (A piece needs a good outline in only one of the photos. On your photos one more photo fixed about half of them, and two or three more about 3 of 4.)
-6. If the card says that pieces **touch** (dashed outline with two arrows): note the number of pieces at the top of the **Table** tab. Spread the touching pieces apart, tap the **camera button**, then **Whole table**, and take another photo. Has each of them its own outline on the **Table** tab now, without the arrows, and is the number at the top still about the same?
-7. Take away **2 pale pieces and 1 dark one** that had a solid line, and leave the rest where it is. Tap the **camera button**, then **Whole table**, and take one more photo. Does the card say **"3 pieces are no longer where they were"**?
-8. Send me a screenshot of any "?" on a perfect outline, and of any solid line that misses a part of its piece.
-9. If you like, check the "Blurred" fix in a puzzle with nothing scanned yet: tap the **camera button**, **Whole table**, then the **Photos** button at the bottom right, and choose a **wide** photo of a table with pieces. Then **Take another**, **Whole table** and **Photos** again, and choose a **tall** photo on which the pieces lie exactly the same way (for example the wide and then a tall skyline photo of the loose heap with the gold coin in it). The second one must not say **"Blurred photo"**. ("Couldn't match this photo" is right when the pieces were moved between the two photos. If they weren't, tell me which two photos.)
+6. Take away **2 pale pieces and 1 dark one** that had a solid line, and leave the rest where it is. Tap the **camera button**, then **Whole table**, and take one more photo. Does the card say **"3 pieces are no longer where they were"**?
+7. Send me a screenshot of any "?" on a perfect outline, and of any solid line that misses a part of its piece.
+8. If you like, check the "Blurred" fix in a puzzle with nothing scanned yet: tap the **camera button**, **Whole table**, then the **Photos** button at the bottom right, and choose a **wide** photo of a table with pieces. Then **Take another**, **Whole table** and **Photos** again, and choose a **tall** photo on which the pieces lie exactly the same way (for example the wide and then a tall skyline photo of the loose heap with the gold coin in it). The second one must not say **"Blurred photo"**. ("Couldn't match this photo" is right when the pieces were moved between the two photos. If they weren't, tell me which two photos.)
 
 ## M10 parts 2, 3 and 4: pale pieces, the shiny spot, shadows, the box
 These steps replace the ones for parts 2 and 3.

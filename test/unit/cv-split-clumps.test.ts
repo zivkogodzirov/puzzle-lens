@@ -5,7 +5,7 @@
  * measured in cv-real-counts.test.ts.
  */
 import { describe, expect, it } from 'vitest';
-import { localPieceArea, localSizeSure, refineClumps, SPLIT } from '../../src/cv/splitClumps';
+import { localPieceArea, localSizeSure, refineClumps, SPLIT, type RefineContext } from '../../src/cv/splitClumps';
 import { readPiece } from '../../src/cv/readPiece';
 import type { FoundPiece } from '../../src/cv/pieceFinder';
 import type { PieceFlags } from '../../src/project/types';
@@ -85,15 +85,35 @@ function pair(x: number, y: number): number[] {
   sideWalk(o, x, y + S, 0, -1, S, 1);
   return o;
 }
+/** A piece with one `w` × `h` px on its right, touching along its edge (the knobs of the right one given: top, right, bottom). */
+function beside(x: number, y: number, w: number, h: number, knobs: [number, number, number]): number[] {
+  const o: number[] = [];
+  const up = (h - S) / 2;
+  sideWalk(o, x, y, 1, 0, S, 1);
+  o.push(x + S, y);
+  sideWalk(o, x + S, y - up, 1, 0, w, knobs[0]);
+  sideWalk(o, x + S + w, y - up, 0, 1, h, knobs[1]);
+  sideWalk(o, x + S + w, y + S + up, -1, 0, w, knobs[2]);
+  o.push(x + S, y + S + up);
+  sideWalk(o, x + S, y + S, -1, 0, S, -1);
+  sideWalk(o, x, y + S, 0, -1, S, 1);
+  return o;
+}
 function disc(cx: number, cy: number, r: number): number[] {
   const o: number[] = [];
   for (let k = 0; k < 90; k++) o.push(cx + r * Math.cos((k / 90) * 2 * Math.PI), cy + r * Math.sin((k / 90) * 2 * Math.PI));
   return o;
 }
 
+/** All steps, with every blob split that can be (as on the first photo of a table). */
+function refine(pieces: FoundPiece[], ctx: RefineContext) {
+  const r = refineClumps(photo, pieces, ctx);
+  return { ...r, pieces: r.finish((_, split) => split()) };
+}
+
 describe('refineClumps', () => {
   it('splits two touching pieces into two piece-sized parts, each marked split with its cut', () => {
-    const r = refineClumps(photo, [...singles, found(pair(400, 800), { clump: true })], { regions: [], pieceAreaMm2: 256, split: true });
+    const r = refine([...singles, found(pair(400, 800), { clump: true })], { regions: [], pieceAreaMm2: 256 });
     const parts = r.pieces.filter((p) => p.flags.split);
     expect(r.stats.split).toBe(1);
     expect(parts).toHaveLength(2);
@@ -111,7 +131,7 @@ describe('refineClumps', () => {
   });
 
   it('leaves a round blob (the coin) touching, with how many pieces its size holds', () => {
-    const r = refineClumps(photo, [...singles, found(disc(500, 900, 105), { clump: true })], { regions: [], pieceAreaMm2: 256, split: true });
+    const r = refine([...singles, found(disc(500, 900, 105), { clump: true })], { regions: [], pieceAreaMm2: 256 });
     const coin = r.pieces.find((p) => p.flags.clump)!;
     expect(r.stats.split).toBe(0);
     expect(coin.flags.touching).toBeGreaterThanOrEqual(4);
@@ -119,7 +139,7 @@ describe('refineClumps', () => {
 
   it('a single piece flagged as touching that reads as one clean piece is one piece again', () => {
     const long = found(pieceOutline(500, 800, [1, 1, -1, 1]), { clump: true });
-    const r = refineClumps(photo, [...singles, long], { regions: [], pieceAreaMm2: 256, split: true });
+    const r = refine([...singles, long], { regions: [], pieceAreaMm2: 256 });
     expect(r.stats.rescued).toBe(1);
     expect(r.pieces.filter((p) => p.flags.clump)).toHaveLength(0);
   });
@@ -127,23 +147,103 @@ describe('refineClumps', () => {
   it('leaves touching pieces next to an assembled area alone', () => {
     const blob = found(pair(400, 800), { clump: true });
     const area = { kind: 'assembled' as const, outlineImg: [400, 905, 1400, 905, 1400, 1190, 400, 1190], outlineMm: [], areaMm2: 1 };
-    const r = refineClumps(photo, [...singles, blob], { regions: [area], pieceAreaMm2: 256, split: true });
+    const r = refine([...singles, blob], { regions: [area], pieceAreaMm2: 256 });
     expect(r.stats.split).toBe(0);
     expect(r.pieces.find((p) => p.flags.clump)!.flags.touching).toBe(2);
   });
 
-  it('splits only a blob clearly the size of k pieces (review 2026-11-11: pieces cut wrongly on IMG_9245 and IMG_9246)', () => {
-    // The same two pieces drawn bigger: 2.3 × a single piece is split in two; 2.46 × (as IMG_9246's 2.55 for 3) is not cut.
-    const two = found(pair(400, 800)).areaMm2 / found(pieceOutline(0, 0, [1, -1, 1, -1])).areaMm2;
-    const scaled = (rel: number) => pair(400, 800).map((v, i) => (i % 2 ? 800 : 400) + (v - (i % 2 ? 800 : 400)) * Math.sqrt(rel / two));
-    const clear = refineClumps(photo, [...singles, found(scaled(2.3), { clump: true })], { regions: [], pieceAreaMm2: 256, split: true });
-    expect(clear.stats.split).toBe(1);
-    const unclear = refineClumps(photo, [...singles, found(scaled(2.46), { clump: true })], { regions: [], pieceAreaMm2: 256, split: true });
-    expect(unclear.stats.split).toBe(0);
-    expect(unclear.pieces.find((p) => p.flags.clump)!.flags.touching).toBe(2);
+  it('next to an assembled area one piece takes clearer proof than elsewhere (M10 part 6)', () => {
+    const area = { kind: 'assembled' as const, outlineImg: [380, 905, 1400, 905, 1400, 1190, 380, 1190], outlineMm: [], areaMm2: 1 };
+    const flags = (o: number[], regions: RefineContext['regions']) =>
+      refine([...singles, found(o, { clump: true })], { regions, pieceAreaMm2: 256 }).pieces.at(-1)!.flags;
+    // A clear piece is one there as well.
+    expect(flags(pieceOutline(400, 800, [1, -1, 1, 1]), [area])).toEqual({});
+    // Bigger than the square its corners make (something of the puzzle is in its outline): only beside the puzzle that is no proof.
+    const more = pieceOutline(400, 800, [2.2, 2.2, 2.2, 2.2]);
+    expect(found(more).areaMm2 / 256).toBeGreaterThan(SPLIT.alone.square);
+    expect({ clump: false, ...flags(more, []) }).toEqual({ clump: false });
+    expect(flags(more, [area])).toEqual({ weak: true, checked: true });
   });
 
-  it('on a steep photo (single pieces of very different sizes) splits nothing, and a piece-shaped blob counts as one', () => {
+  const ONE = found(pieceOutline(0, 0, [1, -1, 1, -1])).areaMm2;
+
+  it('a blob between two sizes is split only into clearly whole pieces (review 2026-11-11: pieces cut wrongly on IMG_9245 and IMG_9246)', () => {
+    // Two pieces, 2.46 × a single one together: not 2 for sure, but both parts are whole pieces.
+    const two = found(pair(400, 800)).areaMm2 / ONE;
+    const scaled = (rel: number) => pair(400, 800).map((v, i) => (i % 2 ? 800 : 400) + (v - (i % 2 ? 800 : 400)) * Math.sqrt(rel / two));
+    for (const rel of [2.3, 2.46]) {
+      const r = refine([...singles, found(scaled(rel), { clump: true })], { regions: [], pieceAreaMm2: 256 });
+      const parts = r.pieces.filter((p) => p.flags.split).map((p) => p.areaMm2 / ONE);
+      expect(parts).toHaveLength(2);
+      for (const a of parts) expect(Math.abs(a - rel / 2), `${rel}`).toBeLessThan(0.06);
+    }
+    // A piece and a longer thing, 2.5 × (as IMG_9246's 2.55 for 3): neither two nor three whole pieces.
+    const odd = refine([...singles, found(beside(400, 800, 1.5 * S, S, [0, 1, 0]), { clump: true })], { regions: [], pieceAreaMm2: 256 });
+    expect(odd.stats.split).toBe(0);
+    expect(odd.pieces.find((p) => p.flags.clump)!.flags.touching).toBeGreaterThanOrEqual(2);
+  });
+
+  it('a part may be a big piece (an edge piece with three knobs, 1.4 × a single one) when all parts are clearly whole pieces', () => {
+    const parts = (o: number[]) => refine([...singles, found(o, { clump: true })], { regions: [], pieceAreaMm2: 256 }).pieces.filter((p) => p.flags.split);
+    const big = parts(beside(400, 800, 1.15 * S, 1.15 * S, [1, 1, 1])).map((p) => p.areaMm2 / ONE);
+    expect(big).toHaveLength(2);
+    expect(Math.max(...big)).toBeGreaterThan(SPLIT.partArea[1]);
+    // As big, but no piece: too long for its height.
+    expect(parts(beside(400, 800, 1.45 * S, 0.95 * S, [0, 0, 0]))).toHaveLength(0);
+  });
+
+  it('about a piece big, nothing touches: one piece when its corners say so, else its outline is wrong ("?", M10 part 6)', () => {
+    // A bit too much on a straight side (it reads as neither straight nor knob), and a piece with a corner missing and a strip of something.
+    const bit = pieceOutline(500, 800, [0, 1, -1, 1]);
+    for (let i = 0; i < 80; i += 2) if (bit[i]! > 508 && bit[i]! < 536) bit[i + 1] = 792;
+    const torn = [500, 800, 560, 800, 560, 830, 640, 830, 640, 850, 560, 850, 545, 880, 500, 880];
+    for (const [o, flags] of [
+      [bit, {}],
+      [torn, { weak: true, checked: true }],
+    ] as Array<[number[], PieceFlags]>)
+      for (const later of [false, true]) {
+        const r = refineClumps(photo, [...singles, found(o, { clump: true })], { regions: [], pieceAreaMm2: 256 });
+        const last = r.finish((_, split) => (later ? null : split())).at(-1)!;
+        expect({ clump: false, ...last.flags }, `${JSON.stringify(flags)} ${later}`).toEqual({ clump: false, ...flags });
+      }
+    // A pale piece stays one ("pale"): that is not what the "?" says.
+    const pale = refine([...singles, found(torn, { clump: true, weak: true })], { regions: [], pieceAreaMm2: 256 }).pieces.at(-1)!;
+    expect(pale.flags).toEqual({ pale: true, weak: true, checked: true });
+  });
+
+  it('bigger than one piece by more than the margin and not clearly one: it stays touching (two that touch at a tip, IMG_9244, M10 part 6)', () => {
+    // Two small pieces: the tip of one's lower knob on the other's upper left corner. Together so many times a single one.
+    const small = (k: number) => {
+      const s = S * Math.sqrt(k / 2);
+      const a = pieceOutline(400, 700, [1, -1, 1, -1], s);
+      const b = pieceOutline(a[200]!, a[201]! - 2, [1, -1, 1, -1], s);
+      return [...a.slice(0, 200), ...b, ...a.slice(200)];
+    };
+    const flags = (k: number) => {
+      const p = found(small(k), { clump: true });
+      // (Not cut apart: as on a later photo with a known piece away from its place.)
+      const r = refineClumps(photo, [...singles, p], { regions: [], pieceAreaMm2: 256 });
+      return [p.areaMm2 / ONE, r.finish(() => null).at(-1)!.flags] as const;
+    };
+    const [big, touching] = flags(1.45);
+    expect(big).toBeGreaterThan(1 + SPLIT.kMargin);
+    expect(big).toBeLessThan(1.5);
+    expect(touching).toEqual({ clump: true, touching: 1 });
+    const [less, wrong] = flags(1.35);
+    expect(less).toBeLessThan(1 + SPLIT.kMargin);
+    expect(less).toBeGreaterThan(1.2);
+    expect(wrong).toEqual({ weak: true, checked: true });
+  });
+
+  it('what stands for touching pieces is decided when it is known where the photo lies: as they are, their parts, or both', () => {
+    const blob = found(pair(400, 800), { clump: true });
+    const r = refineClumps(photo, [...singles, blob], { regions: [], pieceAreaMm2: 256 });
+    expect(r.pieces.at(-1)!.flags).toEqual({ clump: true, touching: 2 });
+    expect(r.finish(() => null).at(-1)!.flags).toEqual({ clump: true, touching: 2 });
+    expect(r.finish((p, split) => [p, ...split()!.slice(0, 1)]).slice(singles.length)).toMatchObject([{ flags: { clump: true } }, { flags: { split: true } }]);
+  });
+
+  it('on a steep photo (single pieces of very different sizes) splits nothing, and a piece-shaped blob is one piece', () => {
     // Clean "single pieces" half and full size mixed across the photo (fragments of the picture, far and near pieces).
     const mixed = Array.from({ length: 12 }, (_, i) =>
       found(pieceOutline(100 + (i % 4) * 300, 100 + Math.floor(i / 4) * 250, [1, -1, 1, -1], i % 2 ? S : S * 0.62)),
@@ -151,18 +251,19 @@ describe('refineClumps', () => {
     expect(localSizeSure(mixed, localPieceArea(mixed)!)).toBe(false);
     expect(localSizeSure(singles, localPieceArea(singles)!)).toBe(true);
     const big = found(pieceOutline(500, 900, [1, -1, 1, 1], S * 1.5), { clump: true });
-    const r = refineClumps(photo, [...mixed, found(pair(900, 900), { clump: true }), found(disc(1400, 1000, 110), { clump: true }), big], {
+    const r = refine([...mixed, found(pair(900, 900), { clump: true }), found(disc(1400, 1000, 110), { clump: true }), big], {
       regions: [],
       pieceAreaMm2: 256,
-      split: true,
     });
     expect(r.stats.split).toBe(0);
-    // The big single piece: over 2 × the local piece by size, but shaped as one piece: 1. A blob not shaped as a piece: by its size.
-    const kept = r.pieces.filter((p) => p.flags.clump);
-    expect(kept.find((p) => p.bboxImg[0] < 700)!.flags.touching).toBe(1);
-    expect(kept.find((p) => p.bboxImg[0] > 1200)!.flags.touching).toBeGreaterThanOrEqual(3);
+    // The big single piece: over 2 × the local piece by size, but shaped as one piece: one. A blob not shaped as a piece: by its size.
+    const [two, coin, one] = r.pieces.slice(-3).map((p) => p.flags);
+    expect(one).toEqual({});
+    expect(two).toMatchObject({ clump: true });
+    expect(coin).toMatchObject({ clump: true });
+    expect(coin!.touching).toBeGreaterThanOrEqual(3);
     // The same pair on a photo whose single pieces agree is split.
-    expect(refineClumps(photo, [...singles, found(pair(900, 900), { clump: true })], { regions: [], pieceAreaMm2: 256, split: true }).stats.split).toBe(1);
+    expect(refine([...singles, found(pair(900, 900), { clump: true })], { regions: [], pieceAreaMm2: 256 }).stats.split).toBe(1);
   });
 
   it('local single-piece size follows a tilted photo (bigger pieces nearer)', () => {
@@ -199,7 +300,7 @@ describe('refineClumps', () => {
   it('a part that lies inside a piece found on its own is that piece, not another one', () => {
     const blob = found(pair(400, 800), { clump: true });
     const own = found(pieceOutline(480, 800, [-1, 1, 1, 1]));
-    const r = refineClumps(photo, [...singles, blob, own], { regions: [], pieceAreaMm2: 256, split: true });
+    const r = refine([...singles, blob, own], { regions: [], pieceAreaMm2: 256 });
     const parts = r.pieces.filter((p) => p.flags.split);
     expect(r.stats.split).toBe(1);
     expect(parts).toHaveLength(1);

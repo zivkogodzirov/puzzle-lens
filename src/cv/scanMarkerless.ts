@@ -17,27 +17,23 @@
  *  5. Outlines and centres are mapped into the catalog frame; area, size and angle recomputed there.
  */
 import { readShape, READ_OK } from './shapeRead';
-import { refineClumps } from './splitClumps';
+import { insideShare, refineClumps, withDoubt, type Refined } from './splitClumps';
 import type { Cv } from './loadCv';
 import type { PixelBuffer } from './frameAnalyser';
-import {
-  DEFAULT_PITCH_MM,
-  estimatePxPerMm,
-  findPieces,
-  minAreaRect,
-  type FindResult,
-  type FoundPiece,
-  type FoundRegion,
-  type OutlineCheck,
-} from './pieceFinder';
+import { DEFAULT_PITCH_MM, estimatePxPerMm, findPieces, minAreaRect, type FindResult, type FoundPiece, type FoundRegion } from './pieceFinder';
 import { applyH, IDENTITY, invertH, mulH } from '../geo/homography';
+import { restIn } from '../geo/outlines';
 import { nominalIntrinsics } from '../geo/pose';
 import { registerPieces, type RegCatalogPiece, type Registration } from '../geo/registerPieces';
-import type { Mat3, TableModel, Vec2 } from '../project/types';
+import { piecesIn } from '../project/pieceFlags';
+import type { Mat3, PieceFlags, TableModel, Vec2 } from '../project/types';
+import { inPoly } from './tableModel';
 
 export interface PieceRowLike extends RegCatalogPiece {
-  /** Its outline around its spot (mm): the scan then tells whether that is empty (ScanMarkerlessResult.gone). */
+  /** Its outline around its spot (mm): the scan then tells whether that is empty (ScanMarkerlessResult.gone), and which touching pieces are known. */
   outlineMm?: number[];
+  /** `clump`: a group of touching pieces, not known one by one. */
+  flags?: Pick<PieceFlags, 'clump'>;
 }
 
 export interface ScanMarkerlessOptions {
@@ -156,25 +152,55 @@ export function flagPartOutlines<T extends Pick<FoundPiece, 'areaMm2' | 'flags' 
   return pieces.map((p) => (single(p) && p.areaMm2 < limit ? { ...p, flags: { ...p.flags, weak: true, part: true } } : p));
 }
 
-/** The piece with its "?" set or taken away; what `weak` meant until then stays as `pale`. */
-function withDoubt(p: FoundPiece, doubt: boolean): FoundPiece {
-  const { weak: pale, ...flags } = p.flags;
-  return { ...p, flags: { ...flags, ...(pale ? { pale } : {}), ...(doubt ? { weak: true } : {}), checked: true } };
+/** A known piece as this photo shows its spot (px). */
+interface KnownSpot {
+  piece: PieceRowLike;
+  outline: number[];
+  centre: Vec2;
 }
 
-/** The known pieces (of those with an outline) whose spot is empty in this photo. */
-function emptied(check: OutlineCheck, catalog: PieceRowLike[], imgToCatalog: Mat3): string[] {
+/** The known pieces on the table (of those with an outline) in this photo. */
+function knownSpots(catalog: PieceRowLike[], imgToCatalog: Mat3): KnownSpot[] {
   const toImg = invertH(imgToCatalog);
-  const known = catalog.filter((p) => p.outlineMm);
-  if (!toImg || !known.length) return [];
-  const empty = check.empty(
-    known.map((p) => {
-      const o: number[] = [];
-      for (let i = 0; i < p.outlineMm!.length; i += 2) o.push(...applyH(toImg, [p.table.x + p.outlineMm![i]!, p.table.y + p.outlineMm![i + 1]!]));
-      return o;
-    }),
-  );
-  return known.filter((_, i) => empty[i]).map((p) => p.id);
+  if (!toImg) return [];
+  return catalog
+    .filter((p) => p.outlineMm)
+    .map((p) => {
+      const outline: number[] = [];
+      for (let i = 0; i < p.outlineMm!.length; i += 2) outline.push(...applyH(toImg, [p.table.x + p.outlineMm![i]!, p.table.y + p.outlineMm![i + 1]!]));
+      return { piece: p, outline, centre: applyH(toImg, [p.table.x, p.table.y]) };
+    });
+}
+
+/**
+ * Touching pieces on a later photo. A known single piece lies in their outline with its middle, or with `in` of its area. When that is all
+ * there is, the outline stands for the known ones (src/project/catalog.ts): cut a little differently each time, the parts didn't match
+ * their rows (synthetic val300 rescans: 30 → 57 pieces added twice, 106 → 335 to check). When there are others (pushed against them, or
+ * put down there), those are cut out: each known one must be a part of its own (`same` of its area), and the others hardly on them (`other`).
+ */
+export const TOUCHING_KNOWN = { in: 0.2, same: 0.6, other: 0.3 };
+
+/**
+ * What stands for touching pieces on a later photo: their outline and with it the parts that are not known yet, or null (as it is). (A part may
+ * be a known piece from elsewhere: the merge tells, and keeps it with the others where it can't.)
+ */
+function besideKnown(p: FoundPiece, split: () => FoundPiece[] | null, known: KnownSpot[], toCatalog: Mat3): FoundPiece[] | null {
+  const T = TOUCHING_KNOWN;
+  const singles = known.filter((k) => !k.piece.flags?.clump);
+  const here = singles.filter((k) => inPoly(p.outlineImg, ...k.centre) || insideShare(k.outline, p.outlineImg) >= T.in);
+  if (!here.length) {
+    const all = split();
+    return all && [p, ...all];
+  }
+  const spot = mapPiece(p, toCatalog).outlineMm;
+  const taken = here.map(({ piece }) => ({ outline: piece.outlineMm!.map((v, i) => v + (i % 2 ? piece.table.y : piece.table.x)), area: piece.areaMm2 }));
+  if (!restIn(spot, piecesIn(p.flags), taken, median(singles.map((k) => k.piece.areaMm2)))) return null;
+  const parts = split();
+  if (!parts || parts.length <= here.length) return null;
+  const own = here.map((k) => parts.findIndex((q) => insideShare(k.outline, q.outlineImg) >= T.same));
+  if (own.includes(-1) || new Set(own).size < own.length) return null;
+  const others = parts.filter((_, i) => !own.includes(i));
+  return others.every((q) => here.every((k) => insideShare(q.outlineImg, k.outline) <= T.other)) ? [p, ...others] : null;
 }
 
 function scaleFrame(W: number, H: number, ppm: number): { imgToMm: Mat3; mmToImg: Mat3 } {
@@ -254,6 +280,8 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
   const W = rgba.width;
   const H = rgba.height;
   const pitch = opts.pitchMm ?? DEFAULT_PITCH_MM;
+  // (As registerPieces: a missing piece is nowhere.)
+  const onTable = opts.catalog.filter((p) => !p.status || p.status === 'table' || p.status === 'pending');
   const share = opts.pieceAreaShare ?? REAL_PIECE_AREA_SHARE;
   const pieceAreaMm2 = share * pitch * pitch;
 
@@ -396,13 +424,20 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
   // still flagged as touching checked against the local piece size (a tilted photo), touching pieces
   // split, and how many pieces each blob left touching holds; after the scale checks for the same
   // reason. Also for a detection redone at the scale registration measured (below).
+  let finish: Refined['finish'] = () => res.pieces;
   const settle = (r: FindResult): FindResult => {
     const side = Math.sqrt(pieceAreaMm2);
     const pieces = r.pieces.map((p) =>
       p.flags.clump && !p.flags.cut && oneCleanPiece(p, side, pieceAreaMm2) ? { ...p, flags: { ...p.flags, clump: false } } : p,
     );
     const t3 = performance.now();
-    const refined = refineClumps(rgba, pieces, { regions: r.regions, pieceAreaMm2, split: !opts.catalog.length });
+    const refined = refineClumps(rgba, pieces, { regions: r.regions, pieceAreaMm2 });
+    finish = (instead) => {
+      const t6 = performance.now();
+      const all = refined.finish(instead);
+      timings.refine! += performance.now() - t6;
+      return all;
+    };
     timings.refine = (timings.refine ?? 0) + performance.now() - t3;
     return { ...r, pieces: refined.pieces };
   };
@@ -442,17 +477,17 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
     unplacedPxPerMm: settledPxPerMm,
   });
 
-  if (!opts.catalog.length) {
+  if (!onTable.length) {
     // The first photo defines the frame. Undo the phone's small tilt, measured from how piece
     // sizes change across the photo (nearer pieces look bigger), so the frame is metric.
-    // (Pieces cut from touching ones are left out: their areas are only as good as the cut; and those
-    // found by their edges, whose outlines run along the cut line, a little outside the print.)
+    // (Before touching pieces are split: the parts' areas are only as good as the cut. Without those found by their
+    // edges, whose outlines run along the cut line, a little outside the print.)
     const Hr =
       levelFromSizes(
-        res.pieces.filter((p) => !p.flags.split && !p.byEdge),
+        res.pieces.filter((p) => !p.byEdge),
         { W, H, zoom: opts.zoom, pxPerMm: ppm },
       ) ?? IDENTITY;
-    const pieces = marked(flagPartOutlines(res.pieces.map((p) => mapPiece(p, Hr))));
+    const pieces = marked(flagPartOutlines(finish((_, split) => split()).map((p) => mapPiece(p, Hr))));
     timings.total = performance.now() - T0;
     return {
       pieces,
@@ -472,12 +507,7 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
 
   const register = (pieces: FoundPiece[]): Registration | null => {
     const t2 = performance.now();
-    // Pieces cut from touching ones are left out: their outlines are only as good as the cut.
-    const r = registerPieces(
-      pieces.filter((p) => !p.flags.split),
-      opts.catalog,
-      { pitchMm: pitch },
-    );
+    const r = registerPieces(pieces, onTable, { pitchMm: pitch });
     timings.register = (timings.register ?? 0) + performance.now() - t2;
     return r;
   };
@@ -493,9 +523,11 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
     reg = again;
   }
   const Hc = reg.photoToCatalog;
-  const pieces = marked(flagPartOutlines(res.pieces.map((p) => mapPiece(p, Hc))));
   const imgToCatalog = mulH(Hc, frame.imgToMm);
-  const gone = res.check && emptied(res.check, opts.catalog, imgToCatalog);
+  const known = knownSpots(onTable, imgToCatalog);
+  const bare = res.check?.empty(known.map((k) => k.outline));
+  const gone = bare && known.filter((_, i) => bare[i]).map((k) => k.piece.id);
+  const pieces = marked(flagPartOutlines(finish((p, split) => besideKnown(p, split, known, Hc)).map((p) => mapPiece(p, Hc))));
   t = performance.now();
   timings.total = t - T0;
   return {

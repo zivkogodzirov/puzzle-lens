@@ -617,6 +617,19 @@ export const SPLIT = {
   peakDyn: 0.12,
   /** Each part: area within this range × the local single piece's… */
   partArea: [0.6, 1.32] as [number, number],
+  /**
+   * …or one up to this (an edge piece with three knobs has 1.34–1.40 on the owner's photos) when all parts are clearly whole pieces: their
+   * corners fit a piece's square at least this well (or their sides are read this clearly), each side is this long (× a piece side) and its
+   * knob or hollow at most this deep (× the side).
+   */
+  whole: { area: 1.5, fit: 0.2, quality: 0.9, side: [0.75, 1.25] as [number, number], bump: 0.55 },
+  /**
+   * One whole piece where a touching blob's size doesn't tell takes clearer proof: beside the built puzzle (something of that may be in the
+   * outline), and where the local single piece can't be trusted. Two or three pieces can read as clearly as one there (owner's IMG_9224,
+   * 9225, 9227), so only the corners' fit counts, `beside` the puzzle a better one, and the outline isn't bigger than `square` × the square
+   * they make (the single pieces 0.92–1.28 ×, the others 1.38 and 1.43 ×).
+   */
+  alone: { fit: 0.2, beside: 0.28, square: 1.33 },
   /** A part under this × the local single piece is a piece found only in part (a pale piece on the cream table): marked weak + part, as PART_OUTLINE does. */
   partWhole: 0.72,
   /** …solidity within this range (a piece has knobs; a disc, like the coin, is ~1)… */
@@ -629,7 +642,7 @@ export const SPLIT = {
   /** Spurs: narrower than 2 × this (mm), and bigger than spurMm2, are cut off. */
   spurMm: 1,
   spurMm2: 2,
-  /** A blob within this × a piece side of an assembled area is not split or un-flagged (an assembled bit, a piece joined to the puzzle). */
+  /** A blob within this × a piece side of an assembled area is not split (an assembled bit, a piece joined to the puzzle), and one piece only by SPLIT.alone. */
   nearAssembled: 0.3,
   /** Local single piece: log-area band round the plane (first round the median), its least width, and the clamp (× the median). */
   areaBand: 0.5,
@@ -646,15 +659,20 @@ export const SPLIT = {
   partInside: 0.6,
   /** Rescue: a touching blob up to this × the local single piece that reads as one clean piece is one piece. */
   rescueArea: 1.6,
+  /**
+   * Rescue of an outline with a bit too much on a straight side (it reads as neither straight nor knob): as `whole`, sides up to this long
+   * (a corner piece of the owner's has 1.28).
+   */
+  rescueSide: 1.3,
   /** Rescue with spurs and loose bits cut off only when they are less than this much of the blob (more: another piece, IMG_9246). */
   rescueKeep: 0.85,
-  /** …or, up to longKnob.area × the local piece, with sides in longKnob.side × its side and knobs up to longKnob.bump × a side (IMG_9224 #8, #36: 1.0–1.02 × a piece, knobs 0.9–1.06 × a side; IMG_9274 #18, a piece with its cast shadow at 1.22, stays touching: as a single its outline no longer matched its own row on the next photo). */
+  /** …or a piece with long knobs: up to longKnob.area × the local piece, with sides in longKnob.side × its side and knobs up to longKnob.bump × a side (IMG_9224 #8, #36: 1.0–1.02 × a piece, knobs 0.9–1.06 × a side; IMG_9274 #18, a piece with its cast shadow, is at 1.22). */
   longKnob: { area: 1.1, side: [0.65, 1.3] as [number, number], bump: 1.15 },
   /**
    * Split into k only when the blob's size is clearly k pieces: within this of k (× the local piece). The owner's labelled photos
    * (review 2026-11-11, each part checked against the hand-counted piece centres): every right split had k − 0.35 … k + 0.27
    * (1.65–2.26 for 2, 2.73–3.25 for 3); the wrong ones on flat photos were 1.56 → 2 (IMG_9245 #17/#18, one piece) and 2.55 → 3
-   * (IMG_9246 #29–#31, two pieces).
+   * (IMG_9246 #29–#31, two pieces). In between, only into parts that are all clearly whole pieces (`whole`): the two sizes next to it are tried.
    */
   kMargin: 0.4,
   /**
@@ -669,14 +687,6 @@ export const SPLIT = {
 };
 
 export interface RefineContext {
-  /**
-   * Split touching pieces (step 3). Only on the first photo of a scan (an empty catalog): on a later
-   * photo the same touching pieces would be cut a little differently each time, and the parts then
-   * didn't match the rows of the pieces already known (synthetic val300 rescans: 30 → 57 pieces added
-   * twice, 106 → 335 to check). There an outline of touching pieces stands for the known pieces whose
-   * centres it covers (src/project/catalog.ts), as before.
-   */
-  split: boolean;
   /** A piece's top-face area (mm²) at the scale the scan settled on (its photo-centre scale). */
   pieceAreaMm2: number;
   /** Assembled areas and objects found with the pieces (photo px outlines). */
@@ -850,7 +860,7 @@ function ringPoints(b: [number, number, number, number], d: number, steps: numbe
 }
 
 /** Share of an outline's area that lies inside another outline. */
-function insideShare(o: number[], other: number[]): number {
+export function insideShare(o: number[], other: number[]): number {
   const a = bboxOf(o);
   const b = bboxOf(other);
   if (a[2] < b[0] || a[0] > b[2] || a[3] < b[1] || a[1] > b[3]) return 0;
@@ -886,13 +896,18 @@ export function localSizeSure(pieces: FoundPiece[], A1: (x: number, y: number) =
   return q(0.75) <= L.spread * q(0.25) && Math.max(...a1s) <= L.across * Math.min(...a1s);
 }
 
-/** One clean piece by its shape alone: its outline scaled to `areaMm2` (a single piece's area) reads as one piece of that size. */
-function shapedAsOnePiece(p: FoundPiece, areaMm2: number): boolean {
-  if (!(p.areaMm2 > 0) || !(areaMm2 > 0)) return false;
+/** A blob's outline as big as `areaMm2` (a single piece's area), to judge it by its shape alone; null without a size. */
+function scaledTo(p: FoundPiece, areaMm2: number): number[] | null {
+  if (!(p.areaMm2 > 0) || !(areaMm2 > 0)) return null;
   const f = Math.sqrt(areaMm2 / p.areaMm2);
   const [cx, cy] = polyCentroid(p.outlineMm);
-  const o = p.outlineMm.map((v, j) => (j % 2 ? cy + (v - cy) * f : cx + (v - cx) * f));
-  return readsAsOnePiece(o, areaMm2, Math.sqrt(areaMm2), SPLIT.rescueArea * areaMm2);
+  return p.outlineMm.map((v, j) => (j % 2 ? cy + (v - cy) * f : cx + (v - cx) * f));
+}
+
+/** The piece with its "?" set or taken away; what `weak` meant until then stays as `pale`. */
+export function withDoubt(p: FoundPiece, doubt: boolean): FoundPiece {
+  const { weak: pale, ...flags } = p.flags;
+  return { ...p, flags: { ...flags, ...(pale ? { pale } : {}), ...(doubt ? { weak: true } : {}), checked: true } };
 }
 
 /** What refineClumps did (counts, for the scan's log and the tests). */
@@ -904,14 +919,31 @@ export interface RefineStats {
   kept: number;
 }
 
+export interface Refined {
+  /** After steps 1 and 2: touching pieces not split yet. */
+  pieces: FoundPiece[];
+  stats: RefineStats;
+  /**
+   * Steps 3 and 4, when it is known where the photo lies on the table. `instead` says what stands for touching pieces: their parts, cut
+   * apart (`split`; null when that doesn't work), or null to leave them as they are.
+   */
+  finish: (instead: (p: FoundPiece, split: () => FoundPiece[] | null) => FoundPiece[] | null) => FoundPiece[];
+}
+
+/** An outline (flat x, y) through an affine map. */
+function mapped(o: number[], aff: number[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < o.length; i += 2) {
+    const x = o[i]!;
+    const y = o[i + 1]!;
+    out.push(aff[0]! * x + aff[1]! * y + aff[2]!, aff[3]! * x + aff[4]! * y + aff[5]!);
+  }
+  return out;
+}
+
 /** A found piece with a new outline (photo px), mapped to mm by the source blob's own local map. */
 function withOutline(src: FoundPiece, outlineImg: number[], aff: number[], extra: Partial<FoundPiece>): FoundPiece {
-  const outlineMm: number[] = [];
-  for (let i = 0; i < outlineImg.length; i += 2) {
-    const x = outlineImg[i]!;
-    const y = outlineImg[i + 1]!;
-    outlineMm.push(aff[0]! * x + aff[1]! * y + aff[2]!, aff[3]! * x + aff[4]! * y + aff[5]!);
-  }
+  const outlineMm = mapped(outlineImg, aff);
   const rect = minAreaRect(outlineMm);
   const [x0, y0, x1, y1] = bboxOf(outlineImg);
   return {
@@ -942,6 +974,18 @@ function readsAsOnePiece(outlineMm: number[], areaMm2: number, sideMm: number, m
   );
 }
 
+/** Clearly one whole piece by its corners and sides, though not all of them may read as knob, hollow or straight (SPLIT.whole; `fit`: SPLIT.alone). */
+function isWholePiece(outlineMm: number[], sideMm: number, longest: number, fit?: number): boolean {
+  const W = SPLIT.whole;
+  const rd = readShape(outlineMm, null);
+  if (!rd) return false;
+  const square = (rd.sides.reduce((sum, sd) => sum + sd.lengthMm, 0) / rd.sides.length) ** 2;
+  return (
+    (fit === undefined ? rd.fit >= W.fit || rd.quality >= W.quality : rd.fit >= fit && Math.abs(polyArea(outlineMm)) <= SPLIT.alone.square * square) &&
+    rd.sides.every((sd) => sd.lengthMm > W.side[0] * sideMm && sd.lengthMm < longest * sideMm && Math.max(sd.outMm, sd.inMm) < W.bump * sd.lengthMm)
+  );
+}
+
 /**
  * Touching pieces and pieces on the built picture, once the scale is settled (M10 part 1; owner's
  * real photos, review 2026-11-10). In this order:
@@ -959,31 +1003,36 @@ function readsAsOnePiece(outlineMm: number[], areaMm2: number, sideMm: number, m
  *     piece off the picture.
  *  2. **Single pieces flagged as touching** (a tilted photo's near pieces, long knobs, a sliver of a
  *     neighbour joined on): a blob up to SPLIT.rescueArea × the local single piece that reads as one
- *     clean piece — with spurs and loose bits cut off (that outline is then kept), or as found.
- *  3. **Touching pieces split** (on the first photo of a scan only: RefineContext.split): k = the blob's area ÷ the local single piece's (never more than by
- *     the scale alone), rounded, 2 to SPLIT.maxPieces, and only when that ratio is within SPLIT.kMargin of k and the local single
+ *     clean piece — with spurs and loose bits cut off (that outline is then kept), or as found — or
+ *     that is clearly one by its corners (SPLIT.whole).
+ *  3. **Touching pieces split** (`finish`): k = the blob's area ÷ the local single piece's (never more than by
+ *     the scale alone), rounded, 2 to SPLIT.maxPieces, and only when the local single
  *     piece can be trusted on this photo (SPLIT.sizeSpread: not on a photo taken at a steep angle). Where the cuts go is worked out on a coarse
  *     copy: the distance map's k most distinct peaks flooded downhill, so the cuts fall on the necks;
  *     if it has fewer than k distinct peaks or that fails, k-means seeds and the regions nearest each
  *     along the blob — only for the blob's own k. Every part must be piece-shaped (SPLIT.part*:
- *     size, solidity, length; spurs cut off), else the blob stays one ("spread these apart"). Parts
+ *     size, solidity, length; spurs cut off), else the blob stays one ("spread these apart"). When the
+ *     ratio is further than SPLIT.kMargin from k, the two numbers next to it are tried, and every part
+ *     must be clearly a whole piece (SPLIT.whole). Parts
  *     are marked `split`, with the cut (`cutImg`) so the side along it is not read (readPiece); a
  *     part under SPLIT.partWhole of a piece is a piece found only in part (`weak` + `part`).
- *  4. Blobs left touching get `touching`: about how many pieces they hold (by area, as in step 3; 1 for a blob shaped like one
- *     clean piece where the local single piece can't be trusted).
+ *  4. Blobs left touching have `touching`: about how many pieces they hold (by area, as in step 3; 1 for a blob shaped like one
+ *     clean piece where the local single piece can't be trusted). With 1 nothing touches there (M10 part 6): it is one piece when
+ *     it is clearly one by its corners, else its outline is wrong ("?"), or it stays touching when it is bigger than one piece by
+ *     more than SPLIT.kMargin (two that touch at a tip, IMG_9244).
  *
  * Blobs within SPLIT.nearAssembled of an assembled area or with printed surroundings on part of
- * their ring (assembled bits, pieces against the puzzle) and round blobs (the coin) are left as they
- * are. The "local single piece" is a plane fit of the clean single pieces' areas across the photo (a
+ * their ring (assembled bits, pieces against the puzzle) and round blobs (the coin) go straight to step 4. The "local single piece" is a plane fit of the clean single pieces' areas across the photo (a
  * tilted phone sees nearer pieces bigger), from the pieces off the built picture.
  *
- * Owner's photos (cv-real-counts.test.ts, 479 pieces counted by eye): outlined one by one 252 → 300,
- * false pieces 43 → 22; IMG_9127 27 → 49 of 60. About 0.02–0.06 s a photo on the Mac.
+ * Owner's photos (cv-real-counts.test.ts, pieces counted by eye): on the 11 of M10 part 1, 252 → 300 of 479 outlined one by one,
+ * false pieces 43 → 22; M10 part 6 (with Safari's pixels): 276 → 290 there, and on the 11 of the skyline puzzle 1,293 → 1,307 of 1,316,
+ * with 10 → 1 spots left touching. About 0.02–0.06 s a photo on the Mac.
  */
-export function refineClumps(rgba: PixelBuffer, pieces: FoundPiece[], ctx: RefineContext): { pieces: FoundPiece[]; stats: RefineStats } {
+export function refineClumps(rgba: PixelBuffer, pieces: FoundPiece[], ctx: RefineContext): Refined {
   const stats: RefineStats = { dropped: 0, rescued: 0, split: 0, parts: 0, kept: 0 };
   const A0 = localPieceArea(pieces);
-  if (!A0) return { pieces, stats };
+  if (!A0) return { pieces, stats, finish: () => pieces };
   const assembled = ctx.regions.filter((g) => g.kind === 'assembled' && g.outlineImg.length >= 6);
   const hulls = assembled.map((g) => convexHull(g.outlineImg));
   const boxes = pieces.map((p) => bboxOf(p.outlineImg));
@@ -1012,6 +1061,9 @@ export function refineClumps(rgba: PixelBuffer, pieces: FoundPiece[], ctx: Refin
   const sizeSure = localSizeSure(loose, A1);
 
   const out: FoundPiece[] = [];
+  /** For the blobs left touching: how to split one, where that may work, and what one is that holds about one piece (its "?", or null: touching). */
+  const ways = new Map<FoundPiece, () => FoundPiece[] | null>();
+  const single = new Map<FoundPiece, () => boolean | null>();
   pieces.forEach((p, i) => {
     if (drop.has(i)) return;
     if (!p.flags.clump || p.flags.cut || p.outlineImg.length < 6) {
@@ -1028,7 +1080,9 @@ export function refineClumps(rgba: PixelBuffer, pieces: FoundPiece[], ctx: Refin
     const rel = Math.min(areaPx / a1, p.areaMm2 / ctx.pieceAreaMm2);
     // Where the local piece can't be trusted, a blob shaped like one clean piece (its outline scaled to a single piece's area at the
     // photo's centre) counts as one: on the owner's oblique IMG_9227 whole loose pieces near the camera counted 2–3 each ("Found about 68").
-    const touching = !sizeSure && shapedAsOnePiece(p, ctx.pieceAreaMm2) ? 1 : Math.max(1, Math.round(rel));
+    const own = sizeSure ? null : scaledTo(p, ctx.pieceAreaMm2);
+    const sideOwn = Math.sqrt(ctx.pieceAreaMm2);
+    const touching = own && readsAsOnePiece(own, ctx.pieceAreaMm2, sideOwn, SPLIT.rescueArea * ctx.pieceAreaMm2) ? 1 : Math.max(1, Math.round(rel));
     const est = { ...p, flags: { ...p.flags, touching } };
     // Next to the built picture: close to an assembled area's outline, or (inside its outline, where
     // the holes are not drawn) with printed surroundings on part of its ring.
@@ -1044,14 +1098,19 @@ export function refineClumps(rgba: PixelBuffer, pieces: FoundPiece[], ctx: Refin
       });
     const solidity = areaPx / Math.max(1, hullArea(p.outlineImg));
     const aff = affineOf(p);
+    const mmPerPx = aff ? Math.sqrt(Math.abs(aff[0]! * aff[4]! - aff[1]! * aff[3]!)) : 0;
+    const a1Mm = a1 * mmPerPx * mmPerPx;
+    const sideMm = Math.sqrt(a1Mm);
+    // (Not one found by its edges only: bright table between two pieces can have such corners too, IMG_9376.)
+    const fit = near ? SPLIT.alone.beside : own ? SPLIT.alone.fit : undefined;
+    const whole = () =>
+      !p.byEdge && (own ? isWholePiece(own, sideOwn, SPLIT.whole.side[1], fit) : sideMm > 0 && isWholePiece(p.outlineMm, sideMm, SPLIT.rescueSide, fit));
+    if (touching === 1) single.set(est, () => (whole() ? false : rel <= 1 + SPLIT.kMargin ? true : null));
     if (near || solidity > SPLIT.partSolidity[1] || !aff) {
       stats.kept++;
       out.push(est);
       return;
     }
-    const mmPerPx = Math.sqrt(Math.abs(aff[0]! * aff[4]! - aff[1]! * aff[3]!));
-    const a1Mm = a1 * mmPerPx * mmPerPx;
-    const sideMm = Math.sqrt(a1Mm);
     const s = Math.min(1, SPLIT.sidePx / side);
     const r = rasterise(p.outlineImg, s);
     const sideR = side * s;
@@ -1082,31 +1141,50 @@ export function refineClumps(rgba: PixelBuffer, pieces: FoundPiece[], ctx: Refin
           return;
         }
       }
-      if (readsAsOnePiece(p.outlineMm, p.areaMm2, sideMm, SPLIT.rescueArea * a1Mm)) {
+      if (readsAsOnePiece(p.outlineMm, p.areaMm2, sideMm, SPLIT.rescueArea * a1Mm) || (sizeSure && whole())) {
         stats.rescued++;
         out.push({ ...p, flags: { ...p.flags, clump: false } });
         return;
       }
     }
 
-    // 3. Touching pieces split.
+    // 3. How to split touching pieces.
     const k = Math.round(rel);
-    const clearly = sizeSure && Math.abs(rel - k) <= SPLIT.kMargin;
-    const parts = ctx.split && clearly && k >= 2 && k <= SPLIT.maxPieces ? splitBlob(rgba, r, p, aff, k, sideR, spurR, spurMin) : null;
-    if (parts) {
-      // A part that lies in the outline of a piece found on its own (its other half in another colour, IMG_9127) is that piece.
-      const own = parts.filter(
-        (q) => !pieces.some((o, j) => j !== i && !drop.has(j) && !o.flags.clump && !o.flags.cut && insideShare(q.outlineImg, o.outlineImg) > SPLIT.partInside),
-      );
-      stats.split++;
-      stats.parts += own.length;
-      out.push(...own);
-      return;
-    }
+    const clearly = Math.abs(rel - k) <= SPLIT.kMargin;
+    const sizes = (clearly ? [k] : [k, rel < k ? k - 1 : k + 1]).filter((n) => n >= 2 && n <= SPLIT.maxPieces);
+    if (sizeSure && sizes.length)
+      ways.set(est, () => {
+        let parts: FoundPiece[] | null = null;
+        for (const n of sizes) parts ??= splitBlob(rgba, r, p, aff, n, { sideR, sideMm, spurR, spurMin, whole: !clearly });
+        // A part that lies in the outline of a piece found on its own (its other half in another colour, IMG_9127) is that piece.
+        return (
+          parts &&
+          parts.filter(
+            (q) =>
+              !pieces.some((o, j) => j !== i && !drop.has(j) && !o.flags.clump && !o.flags.cut && insideShare(q.outlineImg, o.outlineImg) > SPLIT.partInside),
+          )
+        );
+      });
     stats.kept++;
     out.push(est);
   });
-  return { pieces: out, stats };
+  const finish: Refined['finish'] = (instead) =>
+    out.flatMap((p) => {
+      const parts = ways.has(p) ? instead(p, ways.get(p)!) : null;
+      if (parts) {
+        stats.kept--;
+        stats.split++;
+        stats.parts += parts.length;
+        return parts;
+      }
+      // 4. Nothing touches in a blob about a piece big: it is one piece, or its outline is wrong ("?").
+      const doubt = single.get(p)?.() ?? null;
+      if (doubt === null) return p;
+      const { clump, touching, ...flags } = p.flags;
+      const one = { ...p, flags };
+      return doubt ? withDoubt(one, true) : one;
+    });
+  return { pieces: out, stats, finish };
 }
 
 /** Thresholds for the surroundings of a blob on the built picture (refineClumps step 1). */
@@ -1127,7 +1205,7 @@ export const SURROUND = {
   plainDeltaE: 15,
   /** At least this many samples off other pieces. */
   minSamples: 16,
-  /** A blob inside an assembled area's outline with at least this share of printed samples around it touches the picture: not split or un-flagged. */
+  /** A blob inside an assembled area's outline with at least this share of printed samples around it touches the picture: as SPLIT.nearAssembled. */
   nearShare: 0.15,
 };
 
@@ -1182,18 +1260,29 @@ function onPicture(
   return { drop, printed };
 }
 
+interface SplitSizes {
+  /** A piece's side on the raster and in mm. */
+  sideR: number;
+  sideMm: number;
+  /** Spurs (cutSpurs) on the raster. */
+  spurR: number;
+  spurMin: number;
+  /** Only into parts that are all clearly whole pieces. */
+  whole: boolean;
+}
+
 /** Splits one blob into k piece-shaped parts, or null. */
-function splitBlob(rgba: PixelBuffer, r: Raster, p: FoundPiece, aff: number[], k: number, sideR: number, spurR: number, spurMin: number): FoundPiece[] | null {
+function splitBlob(rgba: PixelBuffer, r: Raster, p: FoundPiece, aff: number[], k: number, z: SplitSizes): FoundPiece[] | null {
   // Where the cuts go is decided on a coarse copy (SPLIT.coarsePx per piece side: the distance map,
   // its peaks and the flooding cost ~10× less), the parts are then cut and cleaned at the working
   // resolution.
-  const sc = Math.min(r.s, (SPLIT.coarsePx * r.s) / sideR);
+  const sc = Math.min(r.s, (SPLIT.coarsePx * r.s) / z.sideR);
   const c = rasterise(p.outlineImg, sc);
   const { w, h } = c;
   const m = c.m;
   keepLargest(m, w, h);
   const d = edt(m, w, h);
-  const sideC = (sideR * sc) / r.s;
+  const sideC = (z.sideR * sc) / r.s;
   const tries: Array<() => Int32Array> = [];
   const peaks = distancePeaks(d, m, w, h, SPLIT.peakDyn * sideC);
   if (peaks.length >= k)
@@ -1208,7 +1297,7 @@ function splitBlob(rgba: PixelBuffer, r: Raster, p: FoundPiece, aff: number[], k
     );
   tries.push(() => geodesicRegions(d, m, w, h, k));
   for (const run of tries) {
-    const parts = partsOf(rgba, r, p, aff, toFine(run(), c, r), k, sideR, spurR, spurMin);
+    const parts = partsOf(rgba, r, p, aff, toFine(run(), c, r), k, z);
     if (parts) return parts;
   }
   return null;
@@ -1250,18 +1339,9 @@ function toFine(lab: Int32Array, c: Raster, r: Raster): Int32Array {
   return out;
 }
 
-function partsOf(
-  rgba: PixelBuffer,
-  r: Raster,
-  p: FoundPiece,
-  aff: number[],
-  lab: Int32Array,
-  k: number,
-  sideR: number,
-  spurR: number,
-  spurMin: number,
-): FoundPiece[] | null {
+function partsOf(rgba: PixelBuffer, r: Raster, p: FoundPiece, aff: number[], lab: Int32Array, k: number, z: SplitSizes): FoundPiece[] | null {
   const { w, h } = r;
+  const { sideR, spurR, spurMin } = z;
   const a1R = sideR * sideR;
   let total = 0;
   for (let q = 0; q < w * h; q++) total += r.m[q]!;
@@ -1297,7 +1377,7 @@ function partsOf(
     const n = keepLargest(m, sw, sh);
     fillHoles(m, sw, sh);
     const rel = n / a1R;
-    if (rel < SPLIT.partArea[0] || rel > SPLIT.partArea[1]) return null;
+    if (rel < SPLIT.partArea[0] || rel > SPLIT.whole.area) return null;
     const o = outlineOf(sub, m);
     if (o.length < 12) return null;
     const area = Math.abs(polyArea(o)) * r.s * r.s;
@@ -1305,11 +1385,6 @@ function partsOf(
     if (solidity < SPLIT.partSolidity[0] || solidity > SPLIT.partSolidity[1]) return null;
     const rc = rectOf(o);
     if (rc.long > SPLIT.partAspect * rc.short || rc.long * r.s > SPLIT.partLength * sideR) return null;
-    {
-      const mm: number[] = [];
-      for (let i = 0; i < o.length; i += 2) mm.push(aff[0]! * o[i]! + aff[1]! * o[i + 1]! + aff[2]!, aff[3]! * o[i]! + aff[4]! * o[i + 1]! + aff[5]!);
-      const rd = readShape(mm, null);
-    }
     // The cut: this part's pixels next to another part.
     const cut: number[] = [];
     for (let q = 0; q < w * h; q++) {
@@ -1324,6 +1399,8 @@ function partsOf(
     outlines.push({ o, m, sub, cut: thin(cut, 48), rel });
   }
   if (kept < SPLIT.partsCover * total) return null;
+  if ((z.whole || outlines.some((q) => q.rel > SPLIT.partArea[1])) && !outlines.every((q) => isWholePiece(mapped(q.o, aff), z.sideMm, SPLIT.whole.side[1])))
+    return null;
   // Colour of each part: the blob's colour (white-balanced by the finder) moved by how this part differs from the whole blob in the photo.
   const all = meanRgb(rgba, r, r.m);
   return outlines.map(({ o, m, sub, cut, rel }) => {

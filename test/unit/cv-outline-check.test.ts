@@ -84,6 +84,24 @@ describe('which outlines get a "?"', () => {
     expect(check.doubtful([], SIDE)).toEqual([]);
   }, 60_000);
 
+  it('those known to be wrong are not asked again, and do not say what is usual in the photo (M10 part 6)', async () => {
+    const cv = await getCv();
+    const check = checkOn(
+      cv,
+      AT.map((p) => piece(p, DARK)),
+    );
+    // Most outlines are halves; the last one lacks its knob.
+    const all = (flags: FoundPiece['flags']) =>
+      AT.map((p, i) => {
+        if (i === AT.length - 1) return as(outlineOf(cv, pieceShape(p), withoutKnob(p)));
+        return i < 6 ? as(outlineOf(cv, pieceShape(p))) : as(outlineOf(cv, pieceShape(p), leftHalf(p)), flags);
+      });
+    const says = check.doubtful(all({ weak: true, checked: true }), SIDE);
+    expect(says).toEqual(AT.map((_, i) => (i === AT.length - 1 ? true : i < 6 ? false : null)));
+    // Asked with the others, so many halves would pass for what is usual.
+    expect(check.doubtful(all({}), SIDE).at(-1)).toBe(false);
+  }, 60_000);
+
   it('not for a long shadow, when all pieces have one', async () => {
     const cv = await getCv();
     const check = checkOn(

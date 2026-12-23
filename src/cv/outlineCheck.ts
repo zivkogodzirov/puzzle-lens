@@ -182,7 +182,10 @@ export function measureOutlines(m: CheckMaps, outlines: Vec2[][], side: number):
 
 export interface Outlined {
   outline: Vec2[];
-  /** Not of touching pieces, nor cut off by the photo's edge: those only take their own surroundings out of the question. */
+  /**
+   * Not of touching pieces, nor cut off by the photo's edge, nor known to be wrong (splitClumps.ts step 4): those only take their own
+   * surroundings out of the question, and don't say what is usual in this photo.
+   */
   single: boolean;
   /** Close to the table's colour. */
   pale: boolean;

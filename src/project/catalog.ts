@@ -14,7 +14,8 @@
  * Touching pieces (M10 part 5): a spot where pieces touch is one outline, and the known single pieces in
  * it are still there. The others share one row, a group's (flags.clump): it stands for as many pieces
  * as have no row of their own (flags.touching), whatever that outline looks like, and goes as soon as
- * each has one. So the rows on the table always add up to the pieces that lie there.
+ * each has one. So the rows on the table always add up to the pieces that lie there. MergePlan.spots says
+ * what each such spot holds, for the result card and the photo's outlines (M10 part 6).
  *
  * Batches (M7): pieces set aside when a new batch was started have no spot on the new table, and
  * by default they are not matched by their picture either (BATCH): a piece spread out again in a
@@ -23,6 +24,7 @@
 import { isRight, isWrong, piecesIn } from './pieceFlags';
 import type { PieceFlags, PiecePatchInfo, PieceRow, Vec2 } from './types';
 import { fingerprintDistance } from '../cv/fingerprint';
+import { inPoly, outlineOverlap, polyArea, restIn } from '../geo/outlines';
 
 /** What the reader reports for each piece in a photo (src/cv/pieceFinder.ts FoundPiece, plus a thumbnail). */
 export interface FoundForCatalog {
@@ -66,6 +68,13 @@ export interface MergePlan {
   removed: string[];
   /** Pieces that groups of touching ones stood for before this photo and no longer do: so many of the new rows aren't new pieces (M10 part 5). */
   ungrouped: number;
+  /**
+   * The spots where this photo shows pieces touching (not those cut by its edge), for the result card and the outlines on the photo
+   * (src/app/photoPieces.ts, M10 part 6): which found outline, the known single pieces in it, about how many others, and whether nothing is
+   * left to tell apart there: every piece is known, and lies where its row says. `unsure`: the found parts of it that are among the others,
+   * because each may be a piece that is known already, or not.
+   */
+  spots: Array<{ found: number; known: string[]; rest: number; clear: boolean; unsure: number[] }>;
 }
 
 /** Two sightings are the same piece when their centres are this close (share of the piece's size)… */
@@ -101,6 +110,13 @@ export const SAME_PIECE_OVERLAP = 0.6;
 export const MOVED_FP_COST = 14;
 export const MOVED_FP_COST_FREE = 24;
 /**
+ * A piece cut out of touching ones (flags.split) is only as good as the cut: it is a moved piece up to MOVED_FP_COST, none of those that cost
+ * more than this, and in between it can't be told (M10 part 6). On drawn tables in use (pieces put into the puzzle, moved, new ones put
+ * down, some of them touching) the usual limits took 43 of 172 new ones for a piece that was gone, these 8; of 106 known ones 56 instead of
+ * 69 are recognised, and 2 instead of 5 are taken for another one.
+ */
+export const MOVED_FP_COST_CUT = 18;
+/**
  * Position match refused when both the printed pictures (fingerprint distance) and the outlines
  * (outline-radius distance, mm) differ by more than this. Measured on val48 rescans: right
  * same-spot matches fingerprint p95 20, outline p90 0.8 mm; wrong ones either look alike (no
@@ -120,15 +136,6 @@ export const SAME_PIECE_INSIDE = 0.9;
  * was pushed there 0.26 and more. Touching pieces with this much of a known piece's spot under them, too: it is one of them.
  */
 export const GROUP_COVERED = 0.2;
-/**
- * A spot where pieces touch holds more than the known single pieces in it when their outlines leave room for another one, and so much of a
- * piece is left of its area without theirs (which stays the same when they were moved a little). Room is only what is `wide` across both
- * ways (× a piece's side): not the rim of a loose outline, nor the gaps between the known pieces, which add up in a big spot. A piece fills
- * `filled` of its area that way, the rest are its knobs and corners. In the spots with known pieces of the photo pairs (by eye): at most
- * 0.14 of a piece's room where they were all there is (0.64 with one moved, but then 0.03 of a piece's area), and from 0.64 and 0.59 where
- * there was one more.
- */
-export const GROUP_REST = { wide: 0.25, room: 0.4, area: 0.5, filled: 0.85 };
 /** A photo shows all of a known group's spot when that lies so far inside its edge (mm): two photos don't fit together better than that. */
 export const GROUP_EDGE = 2;
 export const MOVED_SHAPE_WEIGHT = 6;
@@ -160,6 +167,8 @@ export const FRAGMENT_OVERLAP = 0.5;
  * the pairs of right ones do, 5 % of those of a right and a wrong one (M10 part 5).
  */
 export const SAME_OUTLINE = 0.85;
+/** An outline up to this many times as big as the photo's usual piece is that of one piece (an edge piece with three knobs), not of two that touch. */
+export const ONE_PIECE_AREA = 1.5;
 /** A piece is marked missing only by a photo with at least this × its best pixels per mm. */
 export const MISSING_MIN_SHARPNESS = 0.85;
 /** A known spot counts as in view when at least this × the piece's size from the view's edge. */
@@ -228,123 +237,9 @@ function insideBy(poly: Vec2[], p: Vec2): number {
   return inside ? dmin : -dmin;
 }
 
-/** Area of a polygon (flat x, y). */
-function polyArea(o: number[]): number {
-  let a = 0;
-  const n = o.length / 2;
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n;
-    a += o[2 * i]! * o[2 * j + 1]! - o[2 * j]! * o[2 * i + 1]!;
-  }
-  return Math.abs(a / 2);
-}
-
-function inPoly(o: number[], x: number, y: number): boolean {
-  let c = false;
-  const n = o.length / 2;
-  for (let i = 0, j = n - 1; i < n; j = i++) {
-    const xi = o[2 * i]!;
-    const yi = o[2 * i + 1]!;
-    const xj = o[2 * j]!;
-    const yj = o[2 * j + 1]!;
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
-  }
-  return c;
-}
-
-function bounds(o: number[]): [number, number, number, number] {
-  let x0 = Infinity;
-  let y0 = Infinity;
-  let x1 = -Infinity;
-  let y1 = -Infinity;
-  for (let i = 0; i < o.length; i += 2) {
-    x0 = Math.min(x0, o[i]!);
-    x1 = Math.max(x1, o[i]!);
-    y0 = Math.min(y0, o[i + 1]!);
-    y1 = Math.max(y1, o[i + 1]!);
-  }
-  return [x0, y0, x1, y1];
-}
-
-/** Where the line at height y crosses an outline, from left to right: it runs inside from the 1st to the 2nd, the 3rd to the 4th… */
-function crossings(o: number[], y: number): number[] {
-  const at: number[] = [];
-  const n = o.length / 2;
-  for (let i = 0, j = n - 1; i < n; j = i++) {
-    const yi = o[2 * i + 1]!;
-    const yj = o[2 * j + 1]!;
-    if (yi > y === yj > y) continue;
-    at.push(((o[2 * j]! - o[2 * i]!) * (y - yi)) / (yj - yi) + o[2 * i]!);
-  }
-  return at.sort((p, q) => p - q);
-}
-
-/**
- * Outlines are counted on a grid of at most so many lines each way: from a very steep photo, something far behind the table can come out
- * metres or kilometres wide.
- */
-const MAX_LINES = 2000;
-
-/**
- * How much two outlines (absolute mm, flat) overlap: the shared area ÷ the smaller outline's area
- * (0–1), counted on a 0.5 mm grid.
- */
-export function outlineOverlap(a: number[], b: number[]): number {
-  if (a.length < 6 || b.length < 6) return 0;
-  const [ax0, ay0, ax1, ay1] = bounds(a);
-  const [bx0, by0, bx1, by1] = bounds(b);
-  const x0 = Math.max(ax0, bx0);
-  const y0 = Math.max(ay0, by0);
-  const x1 = Math.min(ax1, bx1);
-  const y1 = Math.min(ay1, by1);
-  if (x1 <= x0 || y1 <= y0) return 0;
-  const step = Math.max(0.5, (x1 - x0) / MAX_LINES, (y1 - y0) / MAX_LINES);
-  let both = 0;
-  for (let y = y0 + step / 2; y < y1; y += step) {
-    const inA = crossings(a, y);
-    const inB = crossings(b, y);
-    for (let x = x0 + step / 2, i = 0, j = 0; x < x1; x += step) {
-      while (i < inA.length && inA[i]! <= x) i++;
-      while (j < inB.length && inB[j]! <= x) j++;
-      if (i % 2 && j % 2) both++;
-    }
-  }
-  const smaller = Math.min(polyArea(a), polyArea(b));
-  return smaller > 0 ? Math.min(1, (both * step * step) / smaller) : 0;
-}
-
 /** Whether the outlines of a known piece and a found one may touch, by where they lie and how big they are (outlineOverlap takes longer). */
 const mayMeet = (p: PieceRow, f: FoundForCatalog): boolean =>
   Math.hypot(p.table.x - f.centreMm[0], p.table.y - f.centreMm[1]) < Math.hypot(...p.sizeMm) + Math.hypot(...f.sizeMm);
-
-/** How much room an outline (absolute mm) has besides the others in it (mm²): where a free square of `wide` mm fits. */
-function roomLeft(o: number[], others: number[][], wide: number): number {
-  const [x0, y0, x1, y1] = bounds(o);
-  const cell = Math.max(1, (x1 - x0) / MAX_LINES, (y1 - y0) / MAX_LINES);
-  const w = Math.ceil((x1 - x0) / cell);
-  const h = Math.ceil((y1 - y0) / cell);
-  const need = Math.max(1, Math.round(wide / cell));
-  // Cells of 1 mm (and an empty one all round): 1 where it is free, then the side of the biggest free square that ends there.
-  const row = w + 2;
-  const side = new Uint16Array(row * (h + 2));
-  for (let j = 0; j < h; j++) {
-    const line = side.subarray((j + 1) * row + 1, (j + 2) * row - 1);
-    const mark = (q: number[], v: number) => {
-      const at = crossings(q, y0 + (j + 0.5) * cell).map((x) => Math.max(0, Math.ceil((x - x0) / cell - 0.5)));
-      for (let k = 0; k + 1 < at.length; k += 2) line.fill(v, at[k], at[k + 1]);
-    };
-    mark(o, 1);
-    for (const q of others) mark(q, 0);
-  }
-  for (let at = row; at < side.length; at++) if (side[at]) side[at] = 1 + Math.min(side[at - 1]!, side[at - row]!, side[at - row - 1]!);
-  // From the other end: the cells that lie in a square as wide as needed, by how much further it reaches.
-  let room = 0;
-  for (let at = side.length - row - 1; at > row; at--) {
-    side[at] = side[at]! >= need ? need : Math.max(1, side[at + 1]!, side[at + row]!, side[at + row + 1]!) - 1;
-    if (side[at]) room++;
-  }
-  return room * cell * cell;
-}
 
 /** Whether two outlines of a piece (about its middle) cover the same area. */
 function sameOutline(a: number[], b: number[]): boolean {
@@ -445,6 +340,9 @@ export function planMerge(
     if (!view || view.length < 3 || !spot.every((x, k) => k % 2 === 1 || insideBy(view, [x, spot[k + 1]!]) >= GROUP_EDGE)) return false;
     return !found.some((f) => f.flags.cut && mayMeet(p, f) && outlineOverlap(spot, f.outlineMm) >= GROUP_COVERED);
   };
+  /** The area of a usual piece in this photo (mm²). */
+  const areas = found.filter((f) => !f.flags.clump && !f.flags.cut && !f.flags.weak && !f.flags.part).map((f) => polyArea(f.outlineMm));
+  const usual = areas.sort((a, b) => a - b)[areas.length >> 1];
   /** How far an outline can be trusted: only a part, wrong, a pale piece nobody checked, no "?". */
   const trust = (p: PieceFlags) => (p.part ? 0 : isWrong(p) ? 1 : p.weak ? 2 : 3);
   // Known pieces by themselves, and known groups of touching ones. `whole`: the photo shows all of a group's spot, so it tells what lies
@@ -530,6 +428,7 @@ export function planMerge(
     if (best) {
       taken.add(best.id);
       matched.add(i);
+      spots.get(i)?.push(best);
       // An outline that was checked and is right replaces a wrong one, whatever their sizes and the sharpness, and one that nobody
       // checked (then a "?" only says that the piece is pale). That one not from a much blurrier photo: where the two agree there, the
       // known one is right as well, and stays.
@@ -539,8 +438,9 @@ export function planMerge(
       const agrees = () => sameOutline(best.outlineMm, relativeOutline(f.outlineMm, f.centreMm));
       const confirmed = unchecked && blurrier && agrees();
       const fuller = Boolean(best.flags.weak) && !f.flags.weak && f.areaMm2 > best.areaMm2 && !confirmed;
-      // M10 split: a piece known only from a cut (flags.split) takes its whole outline when seen on its own.
-      const whole = Boolean(best.flags.split) && !f.flags.split;
+      // M10 split: a piece known only from a cut (flags.split) takes its whole outline when seen on its own (not that of two pieces read as
+      // one: the other one would be lost, M10 part 6).
+      const whole = Boolean(best.flags.split) && !f.flags.split && f.areaMm2 <= ONE_PIECE_AREA * (usual ?? f.areaMm2);
       // A sharper photo replaces it too, but never an outline by one that can be trusted less, nor a whole piece by a part of it. A right
       // one gives way only to another right one, or to one that agrees with it.
       // (A row known only from a cut is not compared by size: the cut may have given it a neighbour's part, review 2026-11-11.)
@@ -602,12 +502,15 @@ export function planMerge(
   }
   // A known group is told apart by a photo that shows all of its spot, and there a piece by itself (outlined no worse than the group),
   // touching ones, or mostly bare table: each piece gets a row (below). By any other photo it is only seen again, and what lies in its place
-  // is a part of it. One outline about as big as a group of two or more is only taken for a single piece in a sharper photo.
+  // is a part of it. One outline about as big as a group of two or more is only taken for a single piece in a sharper photo. In the place of a
+  // group of one, an outline with a "?" is enough when it is about a piece big: nothing touches there.
   for (const g of groups) {
-    const asOne = piecesIn(g.p.flags) === 1 || ctx.pxPerMm > g.p.bestPxPerMm * 1.15;
+    const ofOne = piecesIn(g.p.flags) === 1;
+    const asOne = ofOne || ctx.pxPerMm > g.p.bestPxPerMm * 1.15;
     const clear = g.on.some((i) => {
       const f = found[i]!;
-      return trust(f.flags) >= Math.max(2, trust(g.p.flags)) && (asOne || f.areaMm2 < 0.75 * g.p.areaMm2);
+      const least = ofOne && f.areaMm2 <= ONE_PIECE_AREA * (usual ?? g.p.areaMm2) ? 1 : Math.max(2, trust(g.p.flags));
+      return trust(f.flags) >= least && (asOne || f.areaMm2 < 0.75 * g.p.areaMm2);
     });
     const apart = g.whole && (gone.has(g.p.id) || clear || [...spots.keys()].some((i) => outlineOverlap(g.spot, found[i]!.outlineMm) >= GROUP_COVERED));
     if (!apart && g.on.length) stillThere(g.p);
@@ -717,7 +620,7 @@ export function planMerge(
         // A piece whose spot is free (empty in view, missing, or out of view) may differ more (a
         // corner read differently changes the straightened picture); one whose spot still looks
         // covered only when the picture agrees well.
-        const limit = p.status === 'aside' ? BATCH.asideCost : free(p) ? MOVED_FP_COST_FREE : MOVED_FP_COST;
+        const limit = p.status === 'aside' ? BATCH.asideCost : !free(p) ? MOVED_FP_COST : f.flags.split ? MOVED_FP_COST_CUT : MOVED_FP_COST_FREE;
         const fpD = fingerprintDistance(fpA, fpB, f.patch?.sides, p.patch?.sides).d;
         // The outline only adds to the cost: a picture already too different decides it.
         if (fpD > limit) continue;
@@ -765,6 +668,11 @@ export function planMerge(
     }
     return undefined;
   };
+  // Known single pieces whose middle lies among touching ones here are still there (below, once it is known which ones lie elsewhere). So
+  // nothing that was cut out of touching pieces is one of them, however much it looks like it: a new piece would take the known one's row.
+  const blobs = [...spots.keys()];
+  const middleIn = (p: PieceRow) => blobs.find((k) => mayMeet(p, found[k]!) && inPoly(found[k]!.outlineMm, p.table.x, p.table.y));
+  const lying = new Set(singles.filter((p) => !taken.has(p.id) && p.status !== 'missing' && !gone.has(p.id) && middleIn(p) !== undefined));
   const done = new Set<number>();
   for (const pr of pairs) {
     if (done.has(pr.i) || taken.has(pr.p.id)) continue;
@@ -780,8 +688,10 @@ export function planMerge(
     );
     const clear = (q: { cost: number } | undefined) => !q || q.cost >= MOVED_MARGIN * pr.cost + MOVED_MARGIN_ABS;
     if (!clear(nextF) || !clear(nextP)) continue;
-    done.add(pr.i);
     const f = found[pr.i]!;
+    // (By its cut outline alone a piece can't be recognised.)
+    if (f.flags.split && (pr.cost > MOVED_FP_COST || lying.has(pr.p) || !f.patch?.fp?.length || !pr.p.patch?.fp?.length)) continue;
+    done.add(pr.i);
     const best = pr.p;
     taken.add(best.id);
     moved++;
@@ -794,41 +704,76 @@ export function planMerge(
   // The spots where pieces touch, now that the pieces seen by themselves have their rows. Known single pieces not seen elsewhere are still
   // there: those whose middle lies in such a spot, and those with a part of their own spot under it (they were pushed against the others),
   // unless the photo shows that empty.
-  const blobs = [...spots.keys()];
   for (const p of singles) {
     if (taken.has(p.id) || p.status === 'missing') continue;
-    const near = blobs.filter((k) => mayMeet(p, found[k]!));
-    const i =
-      near.find((k) => inPoly(found[k]!.outlineMm, p.table.x, p.table.y)) ??
-      (gone.has(p.id) ? undefined : near.find((k) => outlineOverlap(absoluteOutline(p), found[k]!.outlineMm) >= GROUP_COVERED));
+    const under = (k: number) => mayMeet(p, found[k]!) && outlineOverlap(absoluteOutline(p), found[k]!.outlineMm) >= GROUP_COVERED;
+    const i = middleIn(p) ?? (gone.has(p.id) ? undefined : blobs.find(under));
     if (i === undefined) continue;
     spots.get(i)!.push(p);
     stillThere(p);
+  }
+  // Unsure: a sighting that may be one of these known pieces, but not clearly one of them. It gets a row of its own, to be checked. But one cut
+  // out of touching pieces stays with them: apart, its own outline tells (M10 part 6). On drawn tables with moved pieces those were second
+  // rows and pieces to check (synthetic val300: 41 → 51 and 122 → 216). It is hardly a piece that was missing already when the photo before
+  // this one was taken: those pile up while the puzzle grows, and with 30 of them half of the new touching pieces were unsure.
+  const pendingOf = new Map<number, string[]>();
+  const unsure = new Map(blobs.map((k) => [k, [] as number[]]));
+  const before = existing.reduce((t, p) => Math.max(t, p.table.lastSeen), 0);
+  const longGone = (p: PieceRow) => p.status === 'missing' && p.updatedAt < before;
+  for (const i of toMatch) {
+    if (done.has(i)) continue;
+    const f = found[i]!;
+    const maybe = (ofF.get(i)?.list ?? [])
+      .filter(({ p }) => !taken.has(p.id) && (BATCH.asidePending || p.status !== 'aside') && !(f.flags.split && longGone(p)))
+      .slice(0, 3);
+    const spot = maybe.length && f.flags.split ? blobs.find((k) => inPoly(found[k]!.outlineMm, f.centreMm[0], f.centreMm[1])) : undefined;
+    if (spot !== undefined) {
+      unsure.get(spot)!.push(i);
+      continue;
+    }
+    if (maybe.length)
+      pendingOf.set(
+        i,
+        maybe.map((q) => q.p.id),
+      );
+    newOnes.push(i);
   }
   let ungrouped = 0;
   /** Pieces a known group stood for on the table (in a list from before M10 part 5 it may be a missing one). */
   const stoodFor = (p: PieceRow) => (p.status === 'missing' ? 0 : piecesIn(p.flags));
   /** What a new group's row stands for (index into found). */
   const restOf = new Map<number, PieceFlags>();
-  const areas = found.filter((f) => !f.flags.clump && !f.flags.cut && !f.flags.weak && !f.flags.part).map((f) => polyArea(f.outlineMm));
-  const usual = areas.sort((a, b) => a - b)[areas.length >> 1];
+  /** About how many pieces lie in a spot besides the known ones. */
+  const others = new Map<number, number>();
   for (const [i, known] of spots) {
     // (About a piece big, and in the place of a known one: it is that piece.)
     if (matched.has(i)) continue;
     const f = found[i]!;
+    const n = piecesIn(f.flags);
     const here = groups.filter((g) => !(g.whole && taken.has(g.p.id)) && mayMeet(g.p, f) && outlineOverlap(g.spot, f.outlineMm) >= GROUP_COVERED);
+    // Those cut out of it (src/cv/scanMarkerless.ts) are pieces of their own, but the unsure ones.
+    const cutOut = found.filter((q) => q.flags.split && inPoly(f.outlineMm, q.centreMm[0], q.centreMm[1]));
+    const among = unsure.get(i)!.length;
+    const own = cutOut.length - among;
     // (Only a part of a group's spot in the photo: what lies there is a part of it, also when something else there was seen as it already.)
     if (here.some((g) => !g.whole)) {
       for (const g of here) if (!taken.has(g.p.id)) stillThere(g.p);
+      const more = n - known.length - own;
+      if (more > 0 || !own) others.set(i, Math.max(1, more));
       continue;
     }
-    const n = piecesIn(f.flags);
     const one = usual ?? polyArea(f.outlineMm) / n;
-    // What of it the known pieces leave: room for others, and of its area.
-    const room = known.length ? roomLeft(f.outlineMm, known.map(absoluteOutline), GROUP_REST.wide * Math.sqrt(one)) : 0;
-    const area = polyArea(f.outlineMm) - known.reduce((sum, p) => sum + Math.max(polyArea(p.outlineMm), isWrong(p.flags) ? one : 0), 0);
-    const more = room >= GROUP_REST.room * one && area >= GROUP_REST.area * one;
-    const rest = !known.length ? n : more ? Math.max(1, Math.min(n - known.length, Math.round(room / (GROUP_REST.filled * one)))) : 0;
+    const rest =
+      among +
+      restIn(
+        f.outlineMm,
+        n,
+        [
+          ...known.map((p) => ({ outline: absoluteOutline(p), area: Math.max(polyArea(p.outlineMm), isWrong(p.flags) ? one : 0) })),
+          ...cutOut.map((q) => ({ outline: q.outlineMm, area: q.areaMm2 })),
+        ],
+        one,
+      );
     if (!rest) continue;
     const flags: PieceFlags = rest === n ? { ...f.flags } : { ...f.flags, touching: rest };
     const g = here[0];
@@ -839,8 +784,11 @@ export function planMerge(
       const next: PieceRow = { ...g.p, ...asSeen(f), flags, status: 'table', seen: g.p.seen + 1, patch: null };
       takeThumb(f, next);
       updates.push(next);
-    } else if (isFragment(f)) skipped++;
-    else restOf.set(i, flags);
+    } else if (!among && isFragment(f)) {
+      skipped++;
+      continue;
+    } else restOf.set(i, flags);
+    others.set(i, rest);
   }
   // Groups whose spot is empty now, or has something else on it: spread apart (all of this photo's pieces have a row), or taken away. Where no
   // photo tells what is empty (printed markers), it is when nothing was found there, as for a single piece (below).
@@ -851,18 +799,6 @@ export function planMerge(
     taken.add(g.p.id);
     removed.push(g.p.id);
     ungrouped += stoodFor(g.p);
-  }
-  // Unsure: a sighting that may be one of these known pieces, but not clearly one of them.
-  const pendingOf = new Map<number, string[]>();
-  for (const i of toMatch) {
-    if (done.has(i)) continue;
-    const maybe = (ofF.get(i)?.list ?? []).filter((q) => !taken.has(q.p.id) && (BATCH.asidePending || q.p.status !== 'aside')).slice(0, 3);
-    if (maybe.length)
-      pendingOf.set(
-        i,
-        maybe.map((q) => q.p.id),
-      );
-    newOnes.push(i);
   }
   newOnes.push(...restOf.keys());
 
@@ -951,7 +887,14 @@ export function planMerge(
     takeThumb(f, row);
     added.push(row);
   }
-  return { updates, added, thumbs, patches, skipped, moved, back, missing, pending, merged, removed, ungrouped };
+  // (A row that this photo settled as another piece goes by that one's name now.)
+  const goesBy = new Map(merged.map((m) => [m.from, m.into]));
+  const touching = [...spots].map(([i, known]) => {
+    const rest = others.get(i) ?? 0;
+    const inPlace = known.every((p) => matched.has(i) || outlineOverlap(absoluteOutline(p), found[i]!.outlineMm) >= SAME_PIECE_OVERLAP);
+    return { found: i, known: known.map((p) => goesBy.get(p.id) ?? p.id), rest, clear: !rest && inPlace, unsure: unsure.get(i)! };
+  });
+  return { updates, added, thumbs, patches, skipped, moved, back, missing, pending, merged, removed, ungrouped, spots: touching };
 }
 
 /**

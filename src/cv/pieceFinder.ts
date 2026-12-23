@@ -137,8 +137,8 @@ export interface FindResult {
 /** What the second look's maps tell once the scan has settled (outlineCheck.ts). Lengths and outlines in photo px. */
 export interface OutlineCheck {
   /**
-   * Which of the photo's outlines are wrong: true, false, or null = can't be told (also for touching pieces and those cut off by the
-   * photo's edge). `weak` still means a pale piece here. `sidePx`: a piece's side.
+   * Which of the photo's outlines are wrong: true, false, or null = can't be told (also for touching pieces, those cut off by the
+   * photo's edge, and those judged already: `checked`). `weak` still means a pale piece here. `sidePx`: a piece's side.
    */
   doubtful(pieces: Array<Pick<FoundPiece, 'outlineImg' | 'flags'>>, sidePx: number): Array<boolean | null>;
   /** Which known pieces' spots (flat outlines) are empty table. */
@@ -2571,7 +2571,11 @@ function outlineCheck(maps: CheckMaps, f: number): OutlineCheck {
     doubtful: (pieces, sidePx) =>
       doubtfulOutlines(
         maps,
-        pieces.map((p) => ({ outline: shrinkOutline(p.outlineImg, f), single: !p.flags.cut && !p.flags.clump, pale: Boolean(p.flags.weak) })),
+        pieces.map(({ outlineImg, flags }) => ({
+          outline: shrinkOutline(outlineImg, f),
+          single: !flags.cut && !flags.clump && !flags.checked,
+          pale: Boolean(flags.weak),
+        })),
         sidePx / f,
       ),
     empty: (spots) =>

@@ -29,7 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { scanFreePixels } from '../../src/cv/scanFreePixels';
 import type { FoundPiece } from '../../src/cv/pieceFinder';
-import { outlineOverlap } from '../../src/project/catalog';
+import { outlineOverlap } from '../../src/geo/outlines';
 import { getCv, type Cv } from '../helpers/cv';
 import { resizeBuffer } from '../helpers/images';
 import { paintOut } from '../helpers/paintOut';
@@ -75,19 +75,23 @@ const labels: LabelFile[] = readdirSync(LABEL_DIR)
  * M10 part 5 (2026-12-22), the "?": caught = wrong outlines with one, at least; askedMax = right ones with one, at most (0 if not
  * given). Before, it meant a pale piece: on the 11 skyline photos 574 right outlines had one, and 47 wrong ones had none. The table on
  * IMG_9245 and 9246 is too rough for the check: there it still means that.
+ * M10 part 6 (2026-12-23), touching pieces: what is about one piece big is no longer marked as touching, but is one piece, or has a "?"
+ * (splitClumps.ts step 4). One by one 18 more; found 6 fewer on IMG_9127, 9244 and 9246: pieces beside such an outline, or two that it takes
+ * in, counted as "in clump" until then. Those outlines were judged by eye (added to wrongOutlines), so caught is higher there. The two right
+ * ones with a "?" on IMG_9375 were touching ones as well (with the iPhone's own pixels they are single pieces).
  */
 const FLOOR: Record<string, { single: number; found: number; falseMax: number; twiceMax?: number; caught?: number; askedMax?: number }> = {
   // Twice: two heaps of pale pieces lying on each other (3 before part 4).
-  IMG_9127: { single: 48, found: 55, falseMax: 0, twiceMax: 2, caught: 3 },
-  IMG_9224: { single: 57, found: 67, falseMax: 4, caught: 8, askedMax: 2 },
-  IMG_9244: { single: 21, found: 33, falseMax: 5, caught: 9 },
+  IMG_9127: { single: 49, found: 53, falseMax: 0, twiceMax: 2, caught: 4 },
+  IMG_9224: { single: 60, found: 67, falseMax: 4, caught: 10, askedMax: 2 },
+  IMG_9244: { single: 22, found: 30, falseMax: 5, caught: 12 },
   IMG_9245: { single: 12, found: 16, falseMax: 0, askedMax: 4 },
-  IMG_9246: { single: 38, found: 52, falseMax: 1, askedMax: 12 },
+  IMG_9246: { single: 39, found: 51, falseMax: 1, caught: 1, askedMax: 12 },
   IMG_9263: { single: 26, found: 26, falseMax: 0, caught: 2 },
   IMG_9264: { single: 26, found: 26, falseMax: 0 },
   IMG_9274: { single: 21, found: 21, falseMax: 0, caught: 1 },
   IMG_9276: { single: 21, found: 21, falseMax: 0, caught: 1 },
-  IMG_9280: { single: 8, found: 8, falseMax: 10, caught: 10 },
+  IMG_9280: { single: 8, found: 8, falseMax: 10, caught: 11 },
   IMG_9281: { single: 18, found: 18, falseMax: 0 },
   // The owner's second puzzle (a city skyline, many near-white sky pieces) on the cream table, ~120 pieces each, hand-counted:
   // 4 photos in M10 part 2 (2026-11-17), the other 7 in M10 part 4 (2026-12-22).
@@ -98,12 +102,12 @@ const FLOOR: Record<string, { single: number; found: number; falseMax: number; t
   //   IMG_9375 were not among the 3 won there, as first written: they were still missed;
   // - part 4 (the second look by the pieces' edges, SEG.secondLook): below. On all 11: 150 → 6 missed of 1316. IMG_9378, 9379 and
   //   9381 lost 20, 25 and 17 pieces before it, 8 to 14 of them each inside a shine that part 3's rule did not see through.
-  IMG_9374: { single: 118, found: 119, falseMax: 0, caught: 7, askedMax: 1 },
-  IMG_9375: { single: 118, found: 120, falseMax: 0, caught: 13 },
+  IMG_9374: { single: 119, found: 119, falseMax: 0, caught: 7, askedMax: 1 },
+  IMG_9375: { single: 120, found: 120, falseMax: 0, caught: 13, askedMax: 2 },
   IMG_9376: { single: 120, found: 120, falseMax: 0, caught: 6 },
-  IMG_9377: { single: 117, found: 119, falseMax: 0, caught: 8 },
-  IMG_9378: { single: 117, found: 119, falseMax: 0, caught: 4 },
-  IMG_9379: { single: 110, found: 119, falseMax: 0, caught: 10 },
+  IMG_9377: { single: 119, found: 119, falseMax: 0, caught: 8 },
+  IMG_9378: { single: 119, found: 119, falseMax: 0, caught: 4 },
+  IMG_9379: { single: 115, found: 119, falseMax: 0, caught: 10 },
   IMG_9380: { single: 120, found: 120, falseMax: 0, caught: 8 },
   IMG_9381: { single: 117, found: 117, falseMax: 0, caught: 6 },
   IMG_9382: { single: 119, found: 119, falseMax: 0, caught: 14 },
