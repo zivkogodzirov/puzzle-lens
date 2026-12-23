@@ -40,6 +40,18 @@ test('live camera: frames reach the tracker worker and OpenCV finds the marker',
   await expect.poll(async () => (await fakeCameraStats(page)).liveCameraTracks, { message: 'camera tracks left running' }).toBe(0);
 });
 
+test('the Live screen left and opened again, many times: the tracker still gets pictures', async ({ page }) => {
+  // Regression test: the tracker worker now and then froze for good when it let go of its copy of the camera (see runLoop there).
+  test.setTimeout(120_000);
+  const rounds = 15;
+  for (let round = 1; round <= rounds; round++) {
+    await startLiveCamera(page);
+    await expect(page.getByTestId('hud'), `round ${round}`).toContainText('direct (worker)', { timeout: 15_000 });
+    if (round < rounds) await page.getByRole('button', { name: 'Back to Home' }).click();
+  }
+  await expect.poll(() => hudNumber(page, 'tracker-fps'), { timeout: 15_000 }).toBeGreaterThan(0);
+});
+
 test.describe('snap', () => {
   test.use({ persistentStorage: true });
 

@@ -31,7 +31,10 @@ async function expectTarget(page: Page, testId: string) {
   expect(Math.min(b.width, b.height), `${testId}: at least 44 px`).toBeGreaterThanOrEqual(44);
 }
 
-/** Every spot known (pieces in order across a cols-wide grid), with a box picture to place them on. */
+/**
+ * Every spot known (pieces in order across a cols-wide grid), with a box picture to place them on. In the order they lie on the table, not
+ * by id: ids are random, and in about 1 run in 10 no four neighbouring spots had pieces that fit together, so there was no square of 4.
+ */
 async function seedPlacements(page: Page, pid: string, cols: number, rows: number) {
   await page.evaluate(
     async ([pid, cols, rows]) => {
@@ -39,10 +42,12 @@ async function seedPlacements(page: Page, pid: string, cols: number, rows: numbe
       const dbh = await new Promise<IDBDatabase>((res) => (req.onsuccess = () => res(req.result)));
       const c = Object.assign(document.createElement('canvas'), { width: 80, height: 60 });
       const blob = await new Promise<Blob>((res) => c.toBlob((b) => res(b!), 'image/jpeg'));
-      const pieces = await new Promise<Array<{ id: string; patch?: { ts: number } | null }>>((res) => {
+      type Row = { id: string; projectId: string; table: { x: number; y: number }; patch?: { ts: number } | null };
+      const pieces = await new Promise<Row[]>((res) => {
         const r = dbh.transaction('pieces').objectStore('pieces').getAll();
-        r.onsuccess = () => res((r.result as Array<{ id: string; projectId: string; patch?: { ts: number } | null }>).filter((q) => q.projectId === pid));
+        r.onsuccess = () => res((r.result as Row[]).filter((q) => q.projectId === pid));
       });
+      pieces.sort((a, b) => a.table.y - b.table.y || a.table.x - b.table.x);
       const project = await new Promise<Record<string, unknown>>((res) => {
         const r = dbh.transaction('projects').objectStore('projects').get(pid);
         r.onsuccess = () => res(r.result as Record<string, unknown>);
@@ -89,17 +94,18 @@ async function seedPlacements(page: Page, pid: string, cols: number, rows: numbe
   );
 }
 
-/** The flags of some pieces ("?", touching). */
+/** The flags of some pieces ("?", touching), in the same order. */
 async function flagPieces(page: Page, pid: string, flags: Array<Record<string, boolean>>) {
   await page.evaluate(
     async ([pid, flags]) => {
       const req = indexedDB.open('puzzle-lens');
       const dbh = await new Promise<IDBDatabase>((res) => (req.onsuccess = () => res(req.result)));
-      const pieces = await new Promise<Array<Record<string, unknown> & { id: string; projectId: string }>>((res) => {
+      type Row = Record<string, unknown> & { id: string; projectId: string; table: { x: number; y: number } };
+      const pieces = await new Promise<Row[]>((res) => {
         const r = dbh.transaction('pieces').objectStore('pieces').getAll();
-        r.onsuccess = () => res((r.result as Array<Record<string, unknown> & { id: string; projectId: string }>).filter((q) => q.projectId === pid));
+        r.onsuccess = () => res((r.result as Row[]).filter((q) => q.projectId === pid));
       });
-      pieces.sort((a, b) => a.id.localeCompare(b.id));
+      pieces.sort((a, b) => a.table.y - b.table.y || a.table.x - b.table.x);
       await new Promise<void>((res) => {
         const tx = dbh.transaction('pieces', 'readwrite');
         flags.forEach((f, i) => tx.objectStore('pieces').put({ ...pieces[i]!, flags: f }));

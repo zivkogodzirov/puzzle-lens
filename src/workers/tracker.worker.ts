@@ -51,11 +51,8 @@ async function runLoop(gen: number, reader: FrameReader, track: MediaStreamTrack
   } catch (err) {
     core?.noteError(err);
   } finally {
-    try {
-      reader.releaseLock();
-    } catch {
-      /* ignore */
-    }
+    // No reader.releaseLock() here: nobody else reads this stream, and in WebKit that call, right after a cancel, now and then never came
+    // back. The worker was frozen then, and the live picture didn't start again until the app was closed.
     try {
       track.stop();
     } catch {
