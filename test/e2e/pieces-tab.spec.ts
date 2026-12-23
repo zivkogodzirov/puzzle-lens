@@ -37,7 +37,7 @@ async function smallTargets(page: Page, within = '#app'): Promise<string[]> {
 
 const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 
-test('the four segments filter the grid: All, Border (corners first), Inside, Check (not sure, to check, faint)', async ({ page }) => {
+test('the four segments filter the grid: All, Border (corners first), Inside, Check (not sure, to check, outline with a "?")', async ({ page }) => {
   await seedPieces(page, { pending: [{ id: 'seen-1', like: 'r2c3', maybe: ['r2c3', 'r2c4'] }], weak: ['r1c6'] });
   const seg = page.getByTestId('catalog-groups');
   await expect(seg.getByRole('group', { name: 'Show pieces' })).toBeVisible();
@@ -48,7 +48,7 @@ test('the four segments filter the grid: All, Border (corners first), Inside, Ch
   expect(await count('group-all')).toBe(13);
   const groupsOf = () => tiles(page).evaluateAll((els) => els.map((e) => e.getAttribute('data-group')));
   const all = await groupsOf();
-  // To check: shape not sure, a rescan's piece ("?") or a faint outline.
+  // To check: shape not sure, a rescan's piece ("?") or an outline that may miss a part.
   const toCheck = await tiles(page).evaluateAll(
     (els) => els.filter((b) => b.getAttribute('data-group') === 'unsure' || b.querySelector('[data-testid="pending-tag"], .flag-weak')).length,
   );
@@ -69,7 +69,7 @@ test('the four segments filter the grid: All, Border (corners first), Inside, Ch
   expect(inside.length).toBe(await count('group-interior'));
   expect(inside.length).toBe(all.filter((g) => g === 'interior').length);
   expect(inside.every((g) => g === 'interior')).toBe(true);
-  // Check: the shapes not sure, the piece to check (first, with its "?") and the faint one.
+  // Check: the shapes not sure, the piece to check (first, with its "?") and the one whose outline may miss a part.
   await page.getByTestId('group-check').click();
   const check = await groupsOf();
   expect(check.length).toBe(await count('group-check'));
@@ -252,7 +252,7 @@ test('M9 part 6: the tiles: a cut-out per piece, one badge per state, VoiceOver 
   await expect(tile('r2c4').getByTestId('kind-tag')).toHaveCount(0);
   await expect(tile('seen-1').getByTestId('pending-tag')).toHaveText('?');
   await expect(tile('r1c6').getByTestId('check-tag')).toHaveText('!');
-  // Touching another piece: its own badge (arrows apart, as on the photo's outlines), not the faint outline's "!".
+  // Touching another piece: its own badge (arrows apart, as on the photo's outlines), not the "!" of an outline that may miss a part.
   await expect(tile('r2c4').getByTestId('check-tag')).toHaveAttribute('data-flag', 'clump');
   await expect(tile('r2c4').getByTestId('check-tag').locator('svg.tile-split')).toHaveCount(1);
   await expect(tile('r2c4').getByTestId('check-tag')).not.toHaveText('!');

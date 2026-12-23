@@ -4,7 +4,8 @@
  * needed, so each rule can be tested on its own.
  */
 import type { PixelBuffer } from '../../src/cv/frameAnalyser';
-import { findPieces, type FindResult } from '../../src/cv/pieceFinder';
+import { findPieces, type FindResult, type SecondLook } from '../../src/cv/pieceFinder';
+import { withScope } from '../../src/cv/scope';
 import type { SmallRgb } from '../../src/cv/tableModel';
 import type { Cv } from './cv';
 import { rng } from './images';
@@ -21,7 +22,7 @@ export const DARK: Rgb = [60, 72, 105];
 export interface Thing {
   /** Whether a point is on it (photo px). */
   has: (x: number, y: number) => boolean;
-  /** Box round it, [x0, y0, x1, y1]: nothing of it, or of its shadow, is outside. */
+  /** Box round it, [x0, y0, x1, y1]: nothing of it is outside. */
   box: [number, number, number, number];
   /** Its colour (at a point). */
   rgb: Rgb | ((x: number, y: number) => Rgb);
@@ -72,11 +73,11 @@ export function drawTable(things: Thing[], o: DrawOptions = {}): PixelBuffer {
   const a = new Float32Array(W * H * 3);
   for (let p = 0; p < W * H; p++) a.set(table, p * 3);
   for (const t of things) {
-    const x0 = Math.max(0, Math.floor(t.box[0]));
+    const s = t.shadow?.px ?? 0;
+    const x0 = Math.max(0, Math.floor(t.box[0] - s));
     const y0 = Math.max(0, Math.floor(t.box[1]));
     const x1 = Math.min(W, Math.ceil(t.box[2]));
-    const y1 = Math.min(H, Math.ceil(t.box[3]));
-    const s = t.shadow?.px ?? 0;
+    const y1 = Math.min(H, Math.ceil(t.box[3] + s));
     const r = t.rim?.px ?? 0;
     for (let y = y0; y < y1; y++)
       for (let x = x0; x < x1; x++) {
@@ -122,6 +123,12 @@ export function findOn(cv: Cv, img: PixelBuffer, more: Partial<Parameters<typeof
   });
 }
 
+/** The finder's second look on a drawn table, with the check of its outlines (src/cv/outlineCheck.ts). */
+export function secondLookOn(cv: Cv, img: PixelBuffer): SecondLook {
+  const r = findOn(cv, img, { secondLater: true });
+  return r.second?.() ?? r;
+}
+
 /** A drawn table as the finder's small detection image (factor 1). */
 export function asSmall(img: PixelBuffer): SmallRgb {
   const { width, height, data } = img;
@@ -147,6 +154,23 @@ export function measure(o: number[]): { x: number; y: number; area: number } {
     y += (o[i + 1]! + o[j + 1]!) * cr;
   }
   return { x: x / (3 * a), y: y / (3 * a), area: Math.abs(a / 2) };
+}
+
+/** The true outline of a thing (flat, photo px), or of its biggest part where `keep`. */
+export function outlineOf(cv: Cv, t: Pick<Thing, 'has' | 'box'>, keep: (x: number, y: number) => boolean = () => true): number[] {
+  const [x0, y0, x1, y1] = t.box.map(Math.floor) as [number, number, number, number];
+  return withScope((sc) => {
+    const mask = sc.keep(new cv.Mat(y1 - y0, x1 - x0, cv.CV_8UC1));
+    for (let y = y0, p = 0; y < y1; y++) for (let x = x0; x < x1; x++, p++) mask.data[p] = t.has(x, y) && keep(x, y) ? 255 : 0;
+    const contours = sc.keep(new cv.MatVector());
+    cv.findContours(mask, contours, sc.keep(new cv.Mat()), cv.RETR_EXTERNAL, cv.CHAIN_APPROX_NONE);
+    let best: number[] = [];
+    for (let i = 0; i < contours.size(); i++) {
+      const c = sc.keep(contours.get(i));
+      if (c.data32S.length > best.length) best = Array.from(c.data32S as Int32Array);
+    }
+    return best.map((v, i) => v + (i % 2 ? y0 : x0));
+  });
 }
 
 /** Whether a point is inside a flat outline. */
@@ -196,6 +220,7 @@ export function randomTable(seed: number, joined = false): Drawn {
   const any = (): Rgb => [between(30, 230), between(30, 230), between(30, 230)];
   const things: Thing[] = [];
   const at: Point[] = [];
+  const shapes: Shape[] = [];
   const add = (p: Point, turn: number) => {
     const [c, s] = [Math.cos(turn), Math.sin(turn)];
     const u = (x: number, y: number) => (x - p[0]) * c + (y - p[1]) * s;
@@ -228,6 +253,7 @@ export function randomTable(seed: number, joined = false): Drawn {
       },
     );
     at.push(p);
+    shapes.push({ has, box, knob: [p[0] + 44 * c, p[1] + 44 * s], kind });
   };
   for (let j = 0; j < 5; j++) {
     let mate: { p: Point; turn: number } | null = null;
@@ -259,7 +285,7 @@ export function randomTable(seed: number, joined = false): Drawn {
     if (dim) k *= 1 - dim.a / (1 + Math.exp((dim.x - x) / dim.s));
     return [k * (1 - blue), k, k * (1 + blue)];
   };
-  return { img: drawTable(things, { seed, noise: between(2, 7), table, light }), at };
+  return { img: drawTable(things, { seed, noise: between(2, 7), table, light }), at, shapes };
 }
 
 // ---- Other lights, other table tops, trays ------------------------------------------------------------
@@ -268,6 +294,15 @@ export interface Drawn {
   img: PixelBuffer;
   /** The middle of each piece. */
   at: Point[];
+  /** The shape of each (randomTable, patternedTable). */
+  shapes?: Shape[];
+}
+
+export interface Shape extends Pick<Thing, 'has' | 'box'> {
+  /** The middle of one of its knobs (12 px round). */
+  knob: Point;
+  /** 'like': almost the table's colour; 'half': on one side. */
+  kind: string;
 }
 
 /** 35 pieces in five rows, none quite in line. */
@@ -324,7 +359,7 @@ export function shadowsAndLamps(seed: number): Drawn {
 
 /** `randomTable` with a pattern on the table and all on it: streaks, veins, a weave, scratches or clouds, 1.5 to 8 % strong. */
 export function patternedTable(seed: number): Drawn {
-  const { img, at } = randomTable(seed);
+  const { img, at, shapes } = randomTable(seed);
   const amp = [0.015, 0.03, 0.05, 0.08][Math.floor(seed / 5) % 4]!;
   const q = (seed * 37) % 11;
   const wave = (a: number) => (Math.sin(a) + 0.5 * Math.sin(2.3 * a + 1) + 0.35 * Math.sin(4.7 * a + 2)) / 1.85;
@@ -342,7 +377,7 @@ export function patternedTable(seed: number): Drawn {
     const k = pattern((p / 4) % img.width, Math.floor(p / 4 / img.width));
     for (let c = 0; c < 3; c++) img.data[p + c] = Math.max(0, Math.min(255, Math.round(img.data[p + c]! * k)));
   }
-  return { img, at };
+  return { img, at, shapes };
 }
 
 /** A box lid or a sheet of paper (from 200, 200 to `corner`) with single pieces and touching pairs on it, and 11 pieces beside it. */

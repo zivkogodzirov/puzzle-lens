@@ -31,7 +31,7 @@ export class PhotoChecker {
   private readonly analyser: FrameAnalyser;
 
   constructor(private readonly cv: Cv) {
-    this.analyser = new FrameAnalyser(cv, { analysisWidth: PHOTO_MARKER_WIDTH });
+    this.analyser = new FrameAnalyser(cv, { analysisWidth: PHOTO_MARKER_WIDTH, sharpnessSide: PHOTO_MARKER_WIDTH });
   }
 
   check(gray: PixelBuffer, opts: { map: MarkerMap | null; zoom: number; kind: CaptureKind }): PhotoCheck {

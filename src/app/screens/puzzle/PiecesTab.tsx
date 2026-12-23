@@ -7,7 +7,7 @@
  *   the place summary (how many have a spot on the box picture);
  * - two rows that each push a full page (PiecesPages.tsx): "Which pieces join (n) ›" (`#/joins/<id>`) and
  *   "Sort into trays ›" (`#/sort/<id>`), with Back to this tab;
- * - a segmented filter, All · Border · Inside · Check (Check: shape not sure, to check, or a faint outline), with
+ * - a segmented filter, All · Border · Inside · Check (Check: shape not sure, to check, or an outline that may miss a part), with
  *   the border counts under Border;
  * - a one-line legend of the tiles' badges and the grid, 4 across (PiecesGrid.tsx); a tile opens the piece's card.
  *
@@ -240,7 +240,7 @@ function Catalog() {
       )}
       {show === 'check' && count.check > 0 && (
         <p class="small muted" data-testid="check-note">
-          Shapes not sure yet (a close-up helps), pieces a rescan saw where no known piece was, and faint outlines.
+          Shapes not sure yet (a close-up helps), pieces a rescan saw where no known piece was, and outlines that may miss a part.
         </p>
       )}
       {tooMany && (

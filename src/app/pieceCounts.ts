@@ -4,12 +4,10 @@
  * so "Found N pieces" and the progress line don't count a group of 3 as 1. Older rows without the estimate
  * count as 1, as before.
  */
+import { piecesIn } from '../project/pieceFlags';
 import type { PieceFlags } from '../project/types';
 
-/** Pieces one outline stands for: 1, or about `touching` for touching pieces. */
-export function piecesIn(flags: Pick<PieceFlags, 'clump' | 'touching'> | null | undefined): number {
-  return flags?.clump ? Math.max(1, Math.round(flags.touching ?? 1)) : 1;
-}
+export { piecesIn };
 
 /** Pieces in all these outlines, and how many of them are in outlines of touching pieces beyond one each. */
 export function piecesHeld(list: Array<{ flags?: Pick<PieceFlags, 'clump' | 'touching'> | null }>): { total: number; extra: number } {

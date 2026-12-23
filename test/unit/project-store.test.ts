@@ -77,6 +77,8 @@ describe('create, read, list, update', () => {
   it('lists the most recently changed first', async () => {
     const a = await createProject();
     const b = await createProject();
+    // Two changes in the same millisecond have no order.
+    await new Promise((r) => setTimeout(r, 2));
     await updateProject(a.id, { pieceCount: 500 });
     const list = await listProjects();
     expect(list.map((p) => p.id)).toEqual([a.id, b.id]);

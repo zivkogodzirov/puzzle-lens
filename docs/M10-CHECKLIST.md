@@ -4,11 +4,33 @@ The steps for the newest part are also inside the app: tap the round **🧪** bu
 
 ## First: get the new version
 
-M10 has very likely not reached your iPhone until now. Since part 1 one small file was missing on the website (my mistake), and an iPhone that already had the app stayed on M9 part 6 without saying so. That is fixed (2026-12-22).
-
 1. On Wi-Fi, open the app and leave it open for about 15 seconds. When the banner **"A new version of Puzzle Lens is ready"** shows, tap **Reload**.
 2. No banner? Close the app completely (swipe it up and away), open it again and wait again.
-3. Open **Settings**: the version there must no longer end in **700d392** (that is M9 part 6). If it still does, send me a screenshot of that page.
+3. Tap **🧪**: the page must start with **"M10, part 5"**. If it doesn't, send me a screenshot of **Settings** (the version is there).
+
+(Parts 1 to 4 reached your iPhone together on 2026-12-22: until then one small file was missing on the website, my mistake.)
+
+## Part 5: fewer yellow "?" marks
+
+**New:** a yellow **"?"** now means that the outline misses a part of the piece, or that something else is inside it. A pale colour alone is no reason any more. A piece you take off the table is noticed, whatever its colour, and a second photo no longer lists the same piece twice. Touching pieces that you spread apart become single pieces on the list (the group used to stay beside them for good), and known neighbours that you push together stay on it. And when you choose photos with the **Photos** button, a sharp tall one is no longer refused as "Blurred" after a wide one.
+
+**Why:** the app gave every pale piece a "?", because pale pieces were often outlined badly. Since part 4 most of them are outlined right, so half of your skyline pieces had a "?" for nothing. And a wrong outline of a darker piece had none.
+
+**How:** once a photo is read, the app looks round each outline. It knows the table's colour at every spot. Where something that isn't table sticks out of an outline further than a normal cut edge or shadow does, a part is missing. Where a dark piece's outline has no edge under it and table inside it, the line is a guess.
+
+**Measured on your photos:** I looked at each of the 1,305 single outlines on your 11 skyline photos, read with Safari's engine as on your iPhone. Marks: 650 → 115. Right outlines with a "?": 576 → 4 of 1,172. Wrong outlines with a "?": 74 → 111 of 133. The pieces found and their outlines are exactly the same as before.
+
+Tap **Whole table** above the big button before every photo here (after the first photo the app changes to Close-ups by itself).
+
+1. Spread about 50 skyline pieces a little apart, with plenty of white and pinkish ones. Take one photo from straight above. Does the card say only a few outlines "may miss a part" (around 4 or 5 of 50)?
+2. **See photo**: zoom in on each "?". Is something really wrong with that outline? Zoom in on about 10 pale pieces with a solid line: is it all the way round?
+3. **Take another**: leave the pieces where they are and hold the phone a hand's width further to one side. Are there fewer "?" on the **Table** tab now (about half)?
+4. If the card says that pieces touch (two arrows): spread them apart and take another photo. Has each its own outline on the **Table** tab now, without the arrows, and is the number of pieces at the top still about the same?
+5. Take away 2 pale pieces and 1 dark one with a solid line and take one more photo. Does the card say "3 pieces are no longer where they were"?
+6. Send a screenshot of any "?" on a perfect outline, and of any solid line that misses a part.
+7. If you like, in a puzzle with nothing scanned yet: **Whole table**, then the **Photos** button, choose the wide skyline photo of the loose heap with the gold coin in it; then the same with a tall photo of that heap. The second one must not say "Blurred photo".
+
+**Still to do:** about 1 in 6 of the wrong outlines has no "?" yet. The outlines that miss a part could be completed instead of only marked. On very rough or patterned tables, at the photo's edge, and for a piece lying on or against something else, a "?" still only means a pale piece.
 
 ## Part 4: a second look by the edges
 

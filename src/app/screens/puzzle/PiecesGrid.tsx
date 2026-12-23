@@ -6,7 +6,7 @@
  * about 72 % of the tile with a soft shadow; a piece whose outline can't be drawn into its thumbnail shows the
  * thumbnail as before. No coloured rings (§2 decision 10): a corner / edge glyph top-left; the spot bottom-right (a
  * filled check: very likely, a hollow one: maybe, a violet dot: its shape is read), with the frame side's arrow
- * beside it; an amber "?" (to check: a rescan's piece), "!" (check the outline: faint) or arrows apart (touching
+ * beside it; an amber "?" (to check: a rescan's piece), "!" (the outline may miss a part) or arrows apart (touching
  * another piece, as on the photo's outlines, M9 part 3) top-right; and
  * the colour group's letter bottom-left on the Sort into trays page. Each tile's VoiceOver name says all of it
  * ("Edge piece, very likely column 17 row 8, check outline").
@@ -46,7 +46,7 @@ export function trayTag(groups: Groups | null, of: { group: number; also: number
   return { letter: g.letter, hex: g.hex, ink: g.ink, also: of.also !== null ? (groups.groups[of.also]?.letter ?? null) : null };
 }
 
-/** The piece needs a look: its shape isn't sure, a rescan saw it where no known piece was, or its outline is faint. */
+/** The piece needs a look: its shape isn't sure, a rescan saw it where no known piece was, or its outline may miss a part. */
 export function needsCheck(p: PieceRow, group: ShapeGroup | undefined): boolean {
   return group === 'unsure' || p.status === 'pending' || Boolean(p.flags.weak);
 }
@@ -79,7 +79,7 @@ export interface TileFacts {
   place: Placement | null;
   /** The spot badge: very likely (filled check), maybe (hollow check), shape read (violet dot), or none. */
   spot: 'strong' | 'likely' | 'shape' | null;
-  /** The amber badge: "?" a rescan's piece to check; "!" its outline is faint; arrows apart: touching another piece. */
+  /** The amber badge: "?" a rescan's piece to check; "!" its outline may miss a part; arrows apart: touching another piece. */
   check: 'pending' | 'weak' | 'clump' | null;
   side: FrameSide | null;
   tray: TrayTag | null;

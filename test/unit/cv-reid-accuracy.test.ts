@@ -175,6 +175,7 @@ describe.skipIf(!RUN)('re-identification over rescans', () => {
               newId: () => `n${nid++}`,
               thumbId: (id) => id,
               view,
+              gone: r.gone,
             });
             // Which sighting each row came from: the found piece at its new centre.
             const sightingAt = (row: PieceRow): number =>

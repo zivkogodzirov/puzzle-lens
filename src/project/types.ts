@@ -210,8 +210,15 @@ export interface PieceFlags {
   cut?: boolean;
   /** Glare covered part of it in every photo so far. */
   glare?: boolean;
-  /** Pale piece with a weak outline: shown with a "check" mark. */
+  /** Shown with a "?": the outline misses a part of the piece. Without `checked` it may only be a pale piece. */
   weak?: boolean;
+  /**
+   * The outline has been checked (src/cv/outlineCheck.ts), so without a "?" it is right. Not where that can't be told (a rough table, a
+   * piece lying on something, a scan with printed markers) and in rows from before M10 part 5.
+   */
+  checked?: boolean;
+  /** Close to the table's colour. A photo can miss such a piece (or one with a "?"), so it only counts as gone when its spot is seen empty. */
+  pale?: boolean;
   /**
    * Outline found only in part: much smaller than the photo's other single pieces (a pale piece on
    * the cream table, a piece back on a wooden table). Always with `weak`; its shape is not trusted

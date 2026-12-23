@@ -238,6 +238,61 @@ test.describe('live view of the table', () => {
     await expect(page.getByTestId('live-table')).toBeVisible();
     await expect(page.getByTestId('toast')).toHaveCount(0);
 
+    // An outline of touching pieces may go round a piece with a row of its own: a tap on that piece means the piece (M10 part 5).
+    await page.getByTestId('live-table-close').click();
+    await page.reload();
+    await page.evaluate((url) => ((window as unknown as { __fakeScene?: string }).__fakeScene = url), moved);
+    await page.evaluate(() => ((window as unknown as { __liveDebug: boolean }).__liveDebug = true));
+    await page.getByTestId('live-toggle').click();
+    await expect(page.getByTestId('live-status')).toHaveAttribute('data-kind', 'good', { timeout: 60_000 });
+    await expect.poll(async () => Number(await overlay.getAttribute('data-drawn')), { timeout: 20_000 }).toBeGreaterThanOrEqual(Math.floor(0.7 * n));
+    type Centres = Record<string, [number, number]>;
+    const centres = () => page.evaluate(() => (window as unknown as { __liveOverlay: { centres: unknown } }).__liveOverlay.centres as Centres);
+    // The piece nearest to the upper middle of the picture, clear of the buttons.
+    const single = Object.entries(await centres()).sort((a, b) => Math.hypot(a[1][0] - 200, a[1][1] - 330) - Math.hypot(b[1][0] - 200, b[1][1] - 330))[0]![0];
+    const spot = await page.evaluate(
+      async ([pid, single]) => {
+        const req = indexedDB.open('puzzle-lens');
+        const dbh = await new Promise<IDBDatabase>((res) => (req.onsuccess = () => res(req.result)));
+        const get = <T>(store: string, key: string) =>
+          new Promise<T>((res) => {
+            const r = dbh.transaction(store).objectStore(store).get(key);
+            r.onsuccess = () => res(r.result as T);
+          });
+        const p = await get<Record<string, unknown>>('pieces', single);
+        const known = await get<{ value: { byPiece: Record<string, { placement: { top: Array<{ col: number; row: number }> } }> } }>(
+          'settings',
+          `placement:${pid}`,
+        );
+        await new Promise<void>((res) => {
+          const tx = dbh.transaction('pieces', 'readwrite');
+          // Its row comes first ("0-" sorts before every other id).
+          tx.objectStore('pieces').put({
+            ...p,
+            id: '0-touching',
+            outlineMm: [-45, -45, 45, -45, 45, 45, -45, 45],
+            areaMm2: 8100,
+            flags: { clump: true, touching: 9 },
+            patch: null,
+          });
+          tx.oncomplete = () => res();
+        });
+        dbh.close();
+        const top = known.value.byPiece[single]!.placement.top[0]!;
+        return `${top.col + 1}·${top.row + 1}`;
+      },
+      [id, single] as const,
+    );
+    await page.reload();
+    await page.evaluate((url) => ((window as unknown as { __fakeScene?: string }).__fakeScene = url), moved);
+    await page.evaluate(() => ((window as unknown as { __liveDebug: boolean }).__liveDebug = true));
+    await page.getByTestId('live-toggle').click();
+    await expect(page.getByTestId('live-status')).toHaveAttribute('data-kind', 'good', { timeout: 60_000 });
+    await expect.poll(async () => Object.keys(await centres()).filter((c) => c === single || c === '0-touching').length, { timeout: 20_000 }).toBe(2);
+    const on = (await centres())[single]!;
+    await page.getByTestId('live-tap').click({ position: { x: on[0], y: on[1] } });
+    await expect(page.getByTestId('live-info')).toContainText(spot);
+
     // Closing turns the camera off.
     await page.getByTestId('live-table-close').click();
     await expect(page.getByTestId('live-table')).toHaveCount(0);

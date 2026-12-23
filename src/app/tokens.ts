@@ -25,7 +25,7 @@ export const OV = {
   placed: '#57e08c',
   /** Not where it was, not a piece. */
   bad: '#ff9a8f',
-  /** Have a look (M9 part 3): a dashed outline's badge ("?" faint outline, split glyph touching pieces), and the scan's flagged outlines. */
+  /** Have a look (M9 part 3): a dashed outline's badge ("?" may miss a part, split glyph touching pieces), and the scan's flagged outlines. */
   warn: '#ffc94d',
   /** The dark ink on a badge (on warn 11.3:1, on bad 8.5:1). */
   ink: '#1c1a17',

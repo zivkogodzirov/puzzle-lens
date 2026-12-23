@@ -99,7 +99,7 @@ export function OverlayLegendBody() {
             </Sample>
           }
         >
-          Dashed with “?”: a faint outline. Check the piece is whole.
+          Dashed with “?”: the outline may miss a part of the piece. Another photo often fixes it.
         </Row>
         <Row
           sample={

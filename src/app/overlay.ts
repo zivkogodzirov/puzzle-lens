@@ -8,13 +8,13 @@
  * - found  #ede7dc (the grey #9aa7b4 before: 2.7:1)
  * - shape  #cabdff (the blue #4fb3ff before: 2.9:1)
  * - placed #57e08c (M9 part 3; #3ccf7a before)
- * - warn   #ffc94d (M9 part 3): "have a look" — faint outlines and touching pieces, told apart by their badge
+ * - warn   #ffc94d (M9 part 3): "have a look" — outlines that may miss a part and touching pieces, told apart by their badge
  * - bad    #ff9a8f (the red #ff6b6b before): a piece not at its spot, not a piece
  *
  * M9 part 3, the outline language (design plan §3.2, decision 9) — one pattern, one meaning, everywhere
  * outlines are drawn over a picture (live view, scan camera, scan result photo, "Show my table"):
  * - solid = fine;
- * - dashed = have a look, always with a small badge saying why: "?" a faint or part outline, a "split"
+ * - dashed = have a look, always with a small badge saying why: "?" the outline may miss a part, a "split"
  *   glyph (← | →) touching pieces, "moved?" a piece not where it was (live view);
  * - an ✕ at the centre = not a piece.
  * Confidence never changes the line: it is the label (a column·row pill for a sure spot, a small dot for
@@ -52,7 +52,7 @@ export function strokeHalo(ctx: CanvasRenderingContext2D, width: number): void {
 // ---------------------------------------------------------------------------------------------
 // Patterns and badges
 
-/** Why an outline is dashed ("have a look"), or 'ok' (solid). */
+/** Why an outline is dashed ("have a look"), or 'ok' (solid). 'faint': it may miss a part of the piece ("?"; for its pale colour until M10 part 5). */
 export type OutlineMark = 'ok' | 'faint' | 'touching' | 'moved';
 export type BadgeMark = Exclude<OutlineMark, 'ok'>;
 

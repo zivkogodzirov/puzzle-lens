@@ -7,7 +7,8 @@ import 'fake-indexeddb/auto'; // must come first: Dexie picks up indexedDB when 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db, eraseAllData } from '../../src/db/db';
 import { planMerge, type FoundForCatalog, type MergePlan } from '../../src/project/catalog';
-import { currentPieceList, piecesAfterMerge, readPieceList, rowsAfterMerge, stillCurrent } from '../../src/scan/pieceReads';
+import { currentPieceList, droppedPictures, piecesAfterMerge, readPieceList, rowsAfterMerge, stillCurrent, writeMerge } from '../../src/scan/pieceReads';
+import type { PieceList } from '../../src/scan/pieceReads';
 import type { PieceRow } from '../../src/project/types';
 
 beforeEach(async () => {
@@ -42,12 +43,13 @@ const ctx = (now: number, view?: Array<[number, number]>) => ({
   view: view ?? null,
 });
 
-/** Writes a plan the way the Scan screen does (one transaction: puts, then deletes). */
-async function write(plan: MergePlan): Promise<void> {
+/** Writes a plan the way the Scan screen does (one transaction). */
+async function write(plan: MergePlan, list?: PieceList): Promise<void> {
+  const from = list ?? (await readPieceList('p'));
   await db().transaction('rw', db().blobs, db().pieces, db().snaps, async () => {
+    await db().blobs.bulkPut(plan.thumbs.map((t) => ({ id: t.id, ts: 1, kind: 'thumb', blob: t.blob })));
     await db().blobs.put({ id: `snap-${plan.added.length}`, ts: 1, kind: 'snap', blob: new Blob(['x']) });
-    await db().pieces.bulkPut([...plan.updates, ...plan.added]);
-    if (plan.removed.length) await db().pieces.bulkDelete(plan.removed);
+    await writeMerge(from, plan);
   });
 }
 
@@ -147,6 +149,75 @@ describe('Scan screen piece reads', () => {
       ['c', 'table'],
       ['d', 'missing'],
     ]);
+  });
+
+  describe('the pictures of rows that went', () => {
+    const thumbs = async () => (await db().blobs.where('kind').equals('thumb').primaryKeys()).sort();
+    const picture = new Blob(['z']);
+    const view: Array<[number, number]> = [
+      [0, 0],
+      [400, 0],
+      [400, 300],
+      [0, 300],
+    ];
+    /** Two touching pieces, and one by itself. */
+    const first = () => [
+      found(100, 100, {
+        outlineMm: [76, 88, 124, 88, 124, 112, 76, 112],
+        areaMm2: 1152,
+        sizeMm: [48, 24],
+        flags: { clump: true, touching: 2 },
+        thumb: picture,
+      }),
+      found(300, 200, { thumb: picture }),
+    ];
+    /** Spread apart. */
+    const apart = () => [found(60, 100, { thumb: picture }), found(140, 100, { thumb: picture }), found(300, 200, { thumb: picture })];
+
+    it('touching pieces told apart: the group’s goes with its row, the others stay', async () => {
+      await write(planMerge([], first(), ctx(1, view)));
+      const list = await readPieceList('p');
+      const group = list.rows.find((p) => p.flags.clump)!;
+      expect(await thumbs()).toHaveLength(2);
+      const plan = planMerge(list.rows, apart(), { ...ctx(2, view), gone: [group.id] });
+      expect(plan.removed).toEqual([group.id]);
+      expect(droppedPictures(list.rows, plan)).toEqual([group.thumbBlobId]);
+      await write(plan, list);
+      const rows = (await readPieceList('p')).rows;
+      expect(rows).toHaveLength(3);
+      expect(await thumbs()).toEqual(rows.map((p) => p.thumbBlobId).sort());
+      // The photo's own picture is not a piece's.
+      expect(await db().blobs.where('kind').equals('snap').count()).toBeGreaterThan(0);
+    });
+
+    it('a sighting merged into the piece it is: that one takes its pictures over, and only the old ones go', () => {
+      const row = (id: string, extra: Partial<PieceRow> = {}): PieceRow =>
+        ({
+          id,
+          projectId: 'p',
+          status: 'table',
+          thumbBlobId: `p:p:thumb-${id}`,
+          patch: { blobId: `p:p:patch-${id}`, flats: 0, sure: true, ts: 1 },
+          ...extra,
+        }) as unknown as PieceRow;
+      const [known, maybe, bare] = [row('a'), row('b', { status: 'pending', maybe: ['a'] }), row('c', { thumbBlobId: null, patch: null })];
+      const plan = { updates: [{ ...known, thumbBlobId: maybe.thumbBlobId, patch: maybe.patch }], added: [], removed: ['b'] };
+      expect(droppedPictures([known, maybe, bare], plan)).toEqual(['p:p:thumb-a', 'p:p:patch-a']);
+      expect(droppedPictures([known, maybe, bare], { updates: [known], added: [], removed: [] })).toEqual([]);
+      // A puzzle imported as a copy can still name a picture of the original, one that its backup didn't have: never that one.
+      const copied = { ...known, thumbBlobId: 'p:original:thumb-a' };
+      expect(droppedPictures([copied, maybe, bare], plan)).toEqual(['p:p:patch-a']);
+    });
+
+    it('all stay when something else wrote piece rows since the list was read (a scan put in the bin needs its own)', async () => {
+      await write(planMerge([], first(), ctx(1, view)));
+      const list = await readPieceList('p');
+      const group = list.rows.find((p) => p.flags.clump)!;
+      const plan = planMerge(list.rows, apart(), { ...ctx(2, view), gone: [group.id] });
+      await db().pieces.bulkDelete(list.rows.map((p) => p.id));
+      await write(plan, list);
+      expect(await thumbs()).toContain(group.thumbBlobId);
+    });
   });
 
   it('when something else wrote piece rows meanwhile, the rows are read back instead', async () => {

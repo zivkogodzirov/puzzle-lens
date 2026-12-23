@@ -45,9 +45,9 @@ export interface PiecesCounts {
   added: number;
   /** M10 fix: `added` includes pieces estimated in touching groups ("about"). */
   addedAbout?: boolean;
-  /** Without anything to check (not touching, not faint, not cut by the edge). */
+  /** Without anything to check (not touching, nothing missing from the outline, not cut by the edge). */
   ready: number;
-  /** Spots where pieces touch; faint outlines; pieces only partly outlined. */
+  /** Spots where pieces touch; outlines that may miss a part (the "?"); pieces only partly outlined. */
   clumps: number;
   faint: number;
   part: number;
@@ -77,7 +77,8 @@ export function piecesResult(c: PiecesCounts): ScanResult {
   if (c.faint)
     items.push({
       tone: 'warn',
-      text: `${c.faint} faint outline${c.faint > 1 ? 's' : ''} (dashed, “?”): check ${c.faint > 1 ? 'they are' : 'it is'} outlined right.`,
+      // M10 part 5: on the owner's photos of one table, half of such outlines were right in the next photo, and 3 of 4 in one of the next few.
+      text: `${c.faint === 1 ? '1 outline' : `${c.faint} outlines`} may miss a part of the piece (dashed, “?”): another photo with the phone a little to one side often fixes ${c.faint === 1 ? 'it' : 'them'}.`,
     });
   if (c.part)
     items.push({
@@ -108,7 +109,7 @@ export function piecesResult(c: PiecesCounts): ScanResult {
   return {
     kind: c.kind === 'overview' ? 'found' : 'closeup',
     ok: true,
-    title: c.kind === 'overview' ? `Found ${c.about ? 'about ' : ''}${plural(c.count, 'piece')}` : `Close-up read: ${plural(c.count, 'piece')}`,
+    title: `${c.kind === 'overview' ? 'Found ' : 'Close-up read: '}${c.about ? 'about ' : ''}${plural(c.count, 'piece')}`,
     sub: `${c.addedAbout ? 'about ' : ''}${c.added} new${seen ? `, ${seen} seen before` : ''}`,
     items,
     photo: c.photo,

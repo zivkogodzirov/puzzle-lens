@@ -247,6 +247,9 @@ export function TablePhoto({
     const cf = confidenceOf?.(p);
     return { ...o, colour: colourOf?.(p) ?? colour, label: labelOf?.(p) ?? null, sure: cf ? cf.verdict === 'strong' : true, mark: markOf(p.flags) };
   });
+  // Touching pieces below: their outline also goes round those in it with a row of their own, and a tap there means that piece.
+  const isGroup = (o: { id: string }) => Boolean(byId.get(o.id)?.flags.clump);
+  const layers = [...outlines.filter(isGroup), ...outlines.filter((o) => !isGroup(o))];
   const looks = outlines.map((o) => `${o.colour}|${o.label ?? ''}|${o.sure ? 1 : 0}|${o.mark}`).join(',');
   const marks = useMemo(() => {
     if (!v)
@@ -328,7 +331,7 @@ export function TablePhoto({
             class="outline-halo"
           />
         ))}
-        {outlines.map((o) => (
+        {layers.map((o) => (
           <polygon
             key={o.id}
             points={pts(o.pts)}

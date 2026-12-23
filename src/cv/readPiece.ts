@@ -7,7 +7,8 @@ import { extractPatch, type PiecePatch } from './placement';
 import { readShape, READ_OK } from './shapeRead';
 import { pieceFingerprint } from './fingerprint';
 import type { PixelBuffer } from './frameAnalyser';
-import type { Vec2 } from '../project/types';
+import { isWrong } from '../project/pieceFlags';
+import type { PieceFlags, Vec2 } from '../project/types';
 
 /**
  * A side of a piece cut from touching ones lies on the cut when a point of its chord (at 0.3, 0.5,
@@ -31,11 +32,7 @@ export interface PieceRead {
  * the straightened patch, and its fingerprint. Null for cut pieces, clumps and unreadable shapes.
  * Used by the photo helper's scan and by the tests, so both make exactly the same patches.
  */
-export function readPiece(
-  photo: PixelBuffer,
-  piece: { outlineImg: number[]; flags: { cut?: boolean; clump?: boolean; part?: boolean; split?: boolean }; cutImg?: number[] },
-  pxPerMm: number,
-): PieceRead | null {
+export function readPiece(photo: PixelBuffer, piece: { outlineImg: number[]; flags: PieceFlags; cutImg?: number[] }, pxPerMm: number): PieceRead | null {
   if (piece.flags.cut || piece.flags.clump) return null;
   const rd = readShape(
     piece.outlineImg.map((v) => v / pxPerMm),
@@ -76,7 +73,8 @@ export function readPiece(
   return {
     patch,
     flats: rd.sides.map((sd) => sd.kind === 'flat'),
-    sure: Boolean(rd.kind) && rd.quality >= READ_OK,
+    // An outline with a "?" (M10 part 5): most of its sides are right, but not all.
+    sure: Boolean(rd.kind) && rd.quality >= READ_OK && !isWrong(piece.flags),
     sides: rd.sides.map((sd) => (sd.kind === 'unsure' ? 'u' : sd.kind[0])).join(''),
     sideConf: rd.sides.map((sd) => Math.round(sd.conf * 100) / 100),
     fp: pieceFingerprint(patch),

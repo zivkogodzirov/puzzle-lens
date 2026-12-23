@@ -41,14 +41,14 @@ describe('re-identification on the owner’s photos (M5 part 3)', () => {
         thumbId: (id) => id,
       }).added;
       const toPx = invertH(r0.imgToCatalog!)!;
-      // Pick 3 clean pieces; move each by (dx, dy) px with a turn.
+      // Pick 3 clean pieces, not pale ones; move each by (dx, dy) px with a turn.
       const W = a.width;
       const H = a.height;
       const out = new Uint8Array(a.data);
       const table = [a.data[50 * a.stride + 50 * 4]!, a.data[50 * a.stride + 50 * 4 + 1]!, a.data[50 * a.stride + 50 * 4 + 2]!];
       const picks = r0.pieces
         .map((p, i) => ({ p, i }))
-        .filter(({ p }) => !p.flags.clump && !p.flags.cut && !p.flags.weak)
+        .filter(({ p }) => !p.flags.clump && !p.flags.cut && !p.flags.weak && !p.flags.pale)
         .slice(2, 5);
       const plans: Array<{ dx: number; dy: number; turn: 0 | 1 | 2 }> = [
         { dx: 0, dy: -650, turn: 0 },
@@ -161,6 +161,7 @@ describe('re-identification on the owner’s photos (M5 part 3)', () => {
         newId: () => `n${nid++}`,
         thumbId: (id2) => id2,
         view,
+        gone: r1.gone,
       });
       const movedRows = plan.updates.filter((u) => movedIds.includes(u.id) && u.status === 'table' && u.table.lastSeen === 2);
       expect(r1.registered).toBe(true);
@@ -253,6 +254,7 @@ describe('re-identification on the owner’s photos (M5 part 3)', () => {
             newId: () => `n${nid++}`,
             thumbId: (id) => id,
             view,
+            gone: r.gone,
           });
           if (k > 0) {
             // Nothing new near a known piece (new things far from all pieces are the coin or marks on the table).

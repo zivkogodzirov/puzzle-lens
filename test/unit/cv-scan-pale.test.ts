@@ -5,9 +5,10 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { FoundPiece } from '../../src/cv/pieceFinder';
-import { measureScale, scanMarkerless, WEAK_SCALE, type PrePassMemo } from '../../src/cv/scanMarkerless';
+import { measureScale, scanMarkerless, WEAK_SCALE, type PieceRowLike, type PrePassMemo } from '../../src/cv/scanMarkerless';
 import { getCv, type Cv } from '../helpers/cv';
-import { DARK, drawTable, inOutline, piece, PINK, rect, shadowsAndLamps, type Point, type Rgb } from '../helpers/drawnTable';
+import { resizeBuffer } from '../helpers/images';
+import { DARK, drawTable, inOutline, piece, pieceShape, PINK, rect, shadowsAndLamps, type Point, type Rgb, type Thing } from '../helpers/drawnTable';
 
 /** 30 pieces, not quite in line; drawn at 4.4 px/mm for 18.6 mm cells. */
 const AT: Point[] = [0, 1, 2, 3, 4].flatMap((j) =>
@@ -47,6 +48,84 @@ describe('scanMarkerless with the second look', () => {
   }, 60_000);
 });
 
+describe('the "?" and the empty spots (M10 part 5)', () => {
+  const PALE: Rgb = [212, 194, 190];
+  const colour = (i: number) => (i % 2 ? PALE : DARK);
+  // With a soft cut line and shadow the outlines are right to about a pixel, far from any "?".
+  const soft = { rim: { px: 1.5, dark: 0.85 }, shadow: { px: 2, dark: 0.85 } };
+  const pieces = AT.map((p, i) => piece(p, colour(i), soft));
+
+  it('pale pieces are marked pale, and nothing gets a "?" where all outlines are right', async () => {
+    const r = scan(await getCv(), drawTable(pieces), TRUE_SCALE);
+    expect(single(r.pieces)).toBe(30);
+    const at = (i: number) => r.pieces.find((p) => inOutline(p.outlineImg, ...AT[i]!))!;
+    AT.forEach((_, i) => expect(at(i).flags, `piece ${i}`).toEqual(i % 2 ? { pale: true, checked: true } : { checked: true }));
+    expect(r.gone).toBeUndefined();
+  }, 60_000);
+
+  it('a thing much smaller than the pieces keeps its "?", however clear its outline is', async () => {
+    const [x, y] = [(AT[14]![0] + AT[15]![0]) / 2, AT[14]![1]];
+    const small: Thing = { ...piece([x, y], DARK, soft), ...pieceShape([x, y], 24) };
+    const r = scan(await getCv(), drawTable([...pieces, small]), TRUE_SCALE);
+    expect(r.pieces.find((p) => inOutline(p.outlineImg, x, y))!.flags).toEqual({ weak: true, part: true });
+    expect(r.pieces.filter((p) => p.flags.weak)).toHaveLength(1);
+  }, 60_000);
+
+  it('known pieces taken away: their spots are seen empty, also from further away; those of pieces only not found are not', async () => {
+    const cv = await getCv();
+    const first = scan(cv, table(colour), TRUE_SCALE);
+    const catalog = first.pieces.map((p, i): PieceRowLike => ({
+      id: `n${i}`,
+      table: { x: p.centreMm[0], y: p.centreMm[1] },
+      areaMm2: p.areaMm2,
+      sizeMm: p.sizeMm,
+      colour: { meanLab: p.meanLab, hueHist: p.hueHist },
+      status: 'table',
+      outlineMm: p.outlineMm.map((v, k) => v - p.centreMm[k % 2]!),
+    }));
+    const id = (i: number) => catalog[first.pieces.findIndex((p) => inOutline(p.outlineImg, ...AT[i]!))]!.id;
+    // Two pale ones and a dark one taken away, the camera moved a little; a book lies on a third pale one.
+    const [dx, dy] = [40, -25];
+    const rest = AT.map((p, i) => ({ p: [p[0] + dx, p[1] + dy] as Point, i })).filter(({ i }) => ![7, 16, 21].includes(i));
+    const [bx, by] = [AT[13]![0] + dx, AT[13]![1] + dy];
+    const img = drawTable([...rest.map(({ p, i }) => piece(p, colour(i))), { ...rect(bx - 60, by - 60, bx + 80, by + 60), rgb: [90, 60, 50] }]);
+    for (const k of [1, 0.75]) {
+      const photo = k < 1 ? resizeBuffer(cv, img, 4, img.width * k, img.height * k, cv.INTER_AREA) : img;
+      const r = scanMarkerless(cv, photo, { catalog, pitchMm: 18.6, zoom: 1, kind: 'overview', table: null, ppmHint: k * TRUE_SCALE });
+      expect(r.registered, `× ${k}`).toBe(true);
+      expect(r.pxPerMm! / TRUE_SCALE, `× ${k}`).toBeCloseTo(k, 1);
+      expect([...r.gone!].sort(), `× ${k}`).toEqual([id(7), id(16), id(21)].sort());
+      expect(() => structuredClone(r)).not.toThrow();
+    }
+    // Of a piece without an outline nothing can be told.
+    const bare = scanMarkerless(cv, img, {
+      catalog: catalog.map(({ outlineMm, ...p }) => (p.id === id(7) ? p : { ...p, outlineMm })),
+      pitchMm: 18.6,
+      zoom: 1,
+      kind: 'overview',
+      table: null,
+      ppmHint: TRUE_SCALE,
+    });
+    expect([...bare.gone!].sort()).toEqual([id(16), id(21)].sort());
+  }, 60_000);
+
+  it('pieces lying on a sheet of paper are not taken for checked: there a "?" only says that a piece is pale', async () => {
+    const paper: Thing = { ...rect(60, 40, 1000, 700), rgb: [230, 230, 228], rim: { px: 2, dark: 0.75 }, shadow: { px: 5, dark: 0.6 } };
+    const r = scan(await getCv(), drawTable([paper, ...pieces]), TRUE_SCALE);
+    const flags = (on: boolean) =>
+      AT.flatMap(([x, y], i) => {
+        const p = r.pieces.find((q) => inOutline(q.outlineImg, x, y));
+        return (x < 1000 && y < 700) === on && p ? [{ pale: i % 2 === 1, ...p.flags }] : [];
+      });
+    expect(flags(false)).toHaveLength(18);
+    expect(flags(false).every((f) => f.checked && !f.weak)).toBe(true);
+    // Not all of those on the paper are found.
+    expect(flags(true).length).toBeGreaterThanOrEqual(5);
+    expect(flags(true).some((f) => f.pale && f.weak)).toBe(true);
+    expect(flags(true).filter((f) => f.checked || Boolean(f.weak) !== f.pale)).toEqual([]);
+  }, 60_000);
+});
+
 describe('the scale of a photo of pale pieces only', () => {
   const WHITE: Rgb = [225, 220, 216];
 
@@ -71,7 +150,6 @@ describe('the scale of a photo of pale pieces only', () => {
     });
     const img = drawTable(AT.slice(0, 10).map((p, i) => bit(p, i % 2 ? WHITE : DARK)));
     const r = scan(cv, img, TRUE_SCALE, { value: null });
-    console.log(r.pieces.map((p) => [Math.round(p.areaMm2), p.byEdge, JSON.stringify(p.flags)].join(' ')).join('\n'), r.pxPerMm, r.paleScale);
     expect(r.paleScale).toBe(false);
     expect(r.pieces.filter((p) => p.byEdge)).toHaveLength(0);
   }, 60_000);

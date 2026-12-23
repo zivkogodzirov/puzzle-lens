@@ -14,7 +14,7 @@ import { snapsOfBatch } from '../../project/batches';
 import { markFromFinishedPhoto } from '../../project/placedFromPhoto';
 import { Coverage, sortingArea, type Area } from '../../scan/coverage';
 import { FREE_RULES, markerCentres, type CaptureKind } from '../../scan/autoCapture';
-import { currentPieceList, piecesAfterMerge, readPieceList, type PieceList } from '../../scan/pieceReads';
+import { currentPieceList, piecesAfterMerge, readPieceList, writeMerge, type PieceList } from '../../scan/pieceReads';
 import { applyH, invertH } from '../../geo/homography';
 import { db } from '../../db/db';
 import type { Grid, PhotoQuality, PieceRow, Project, SnapRow, Vec2 } from '../../project/types';
@@ -53,6 +53,8 @@ interface Unified {
   /** Placement patches (marker-free scans only). */
   patches?: FreeScanReply['patches'];
   imgToTable: number[] | null;
+  /** Known pieces whose spot this photo shows empty (marker-free scans only). */
+  gone?: string[];
   pxPerMm: number | null;
   reasons: string[];
   width: number;
@@ -392,6 +394,8 @@ export function ScanScreen() {
             sizeMm: p.sizeMm,
             colour: p.colour,
             status: p.status,
+            // A piece that isn't found may just have been missed: the scan looks whether its spot is empty.
+            outlineMm: p.outlineMm,
           }));
         stage('find');
         const f = await Promise.race([
@@ -537,6 +541,7 @@ export function ScanScreen() {
           thumbs: f.thumbs,
           patches: f.patches,
           imgToTable: f.imgToCatalog,
+          gone: f.gone,
           pxPerMm: f.pxPerMm,
           reasons: f.reasons,
           width: f.width,
@@ -646,6 +651,7 @@ export function ScanScreen() {
               [0, r.height - 1],
             ] as Vec2[]
           ).map((c) => applyH(r.imgToTable!, c)),
+          gone: r.gone,
         },
       );
       const snap: SnapRow = {
@@ -683,9 +689,8 @@ export function ScanScreen() {
           blob,
           meta: { kind },
         });
-        await db().pieces.bulkPut([...plan.updates, ...plan.added]);
-        // Pieces to check that this photo settled: merged into the known piece (M5 part 3).
-        if (plan.removed.length) await db().pieces.bulkDelete(plan.removed);
+        // Without the pieces to check that this photo settled (merged into the known piece, M5 part 3) and the touching ones it told apart.
+        await writeMerge(list, plan);
         await db().snaps.put(snap);
       });
       await pruneFullPhotos(project.id);
@@ -703,24 +708,30 @@ export function ScanScreen() {
       if (scaleChanged) setSnaps(snapsOfBatch(next, await db().snaps.where('projectId').equals(project.id).toArray()));
       else setSnaps((s) => [...s, snap]);
       if (plan.moved || plan.missing) logInfo('scan', `Moved pieces recognised: ${plan.moved}; no longer at their spot: ${plan.missing}`);
-      const flagged = (f: 'clump' | 'weak' | 'part') => r.pieces.filter((p) => p.flags[f]).length;
+      const flagged = (f: 'clump' | 'part') => r.pieces.filter((p) => p.flags[f]).length;
       const part = flagged('part');
       // M10 split: an outline of touching pieces counts as the pieces it holds (about, by size).
       const held = piecesHeld(r.pieces.filter((p) => !p.flags.cut));
       const inClumps = piecesHeld(r.pieces.filter((p) => !p.flags.cut && p.flags.clump)).total;
       // M10 fix: new pieces counted the same way (review 2026-11-11: "Found about 68" beside "51 new, 17 seen before" on a first photo).
       const addedHeld = piecesHeld(plan.added);
+      // M10 part 5: without the pieces that known groups of touching ones stood for until now: spread apart, they have rows of their own.
+      const addedNew = Math.max(0, addedHeld.total - plan.ungrouped);
+      // A close-up's pieces are the rows it changed: touching ones count here too, or it would have more new pieces than pieces.
+      const readHeld = piecesHeld([...plan.updates.filter((p) => p.status !== 'missing'), ...plan.added]);
+      const inPhoto = kind === 'overview' ? held : readHeld;
       report(
         piecesResult({
           kind,
-          count: kind === 'overview' ? held.total : plan.updates.length - plan.missing + plan.added.length,
-          about: kind === 'overview' && held.extra > 0,
+          count: inPhoto.total,
+          about: inPhoto.extra > 0,
           inClumps,
-          added: addedHeld.total,
-          addedAbout: addedHeld.extra > 0,
+          added: addedNew,
+          addedAbout: addedNew > 0 && addedHeld.extra > 0,
           ready: r.pieces.filter((p) => !p.flags.cut && !p.flags.clump && !p.flags.weak).length,
           clumps: flagged('clump'),
-          faint: flagged('weak') - part,
+          // Those with a "?" on the photo: a touching group has its own mark.
+          faint: r.pieces.filter((p) => p.flags.weak && !p.flags.clump && !p.flags.part).length,
           part,
           back: plan.back,
           moved: plan.moved,

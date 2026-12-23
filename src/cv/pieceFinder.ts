@@ -42,6 +42,7 @@
 import { cvGuard, type Cv } from './loadCv';
 import { withScope, type CvScope } from './scope';
 import { readShape, READ_OK } from './shapeRead';
+import { checkMaps, doubtfulOutlines, emptySpots, type CheckMaps } from './outlineCheck';
 import { closedAreas, markBuilt, near, pieceSurfaces, plainThings, smoothTable, softShare, SURF, tableFlow, type SmoothTable } from './surfaces';
 import type { PixelBuffer } from './frameAnalyser';
 import {
@@ -128,7 +129,27 @@ export interface FindResult {
   glareMaskImg?: GlareMask;
   timings: Record<string, number>;
   /** With `secondLater`: the same result after the second look. Holds the photo's masks: call it once, then drop it. */
-  second?: () => { pieces: FoundPiece[]; regions: FoundRegion[] };
+  second?: () => SecondLook;
+  /** With `secondLater`, once `second` has run: see SecondLook. */
+  check?: OutlineCheck;
+}
+
+/** What the second look's maps tell once the scan has settled (outlineCheck.ts). Lengths and outlines in photo px. */
+export interface OutlineCheck {
+  /**
+   * Which of the photo's outlines are wrong: true, false, or null = can't be told (also for touching pieces and those cut off by the
+   * photo's edge). `weak` still means a pale piece here. `sidePx`: a piece's side.
+   */
+  doubtful(pieces: Array<Pick<FoundPiece, 'outlineImg' | 'flags'>>, sidePx: number): Array<boolean | null>;
+  /** Which known pieces' spots (flat outlines) are empty table. */
+  empty(spots: number[][]): boolean[];
+}
+
+export interface SecondLook {
+  pieces: FoundPiece[];
+  regions: FoundRegion[];
+  /** For the scan that asked for this look later; missing when the table isn't smooth enough for one. */
+  check?: OutlineCheck;
 }
 
 export interface FindOptions {
@@ -637,21 +658,21 @@ function run(cv: Cv, sc: CvScope, rgba: PixelBuffer, opts: FindOptions): FindRes
   // settles on pays for it.
   const again =
     SEG.secondLook && field.noise <= SEG.grainyNoise
-      ? () =>
+      ? (withCheck: boolean): SecondLook =>
           cvGuard(cv, () => {
             const table = tableByEdges(cv, img, cls, bright, cardIgnore, onTable, sppm, prior * sppm * sppm);
-            return table ? secondLook(cv, ctx, table, pieces, regions, expAt) : { pieces, regions };
+            return table ? secondLook(cv, ctx, table, pieces, regions, expAt, withCheck) : { pieces, regions };
           })
       : null;
   if (again && !opts.secondLater) {
-    ({ pieces, regions } = again());
+    ({ pieces, regions } = again(false));
     lap('second');
   }
   for (const [k, v] of Object.entries(prof)) timings[`pieces.${k}`] = v;
   timings.total = performance.now() - T0;
 
   const out: FindResult = { pieces, regions, glareShare: areaN ? glareN / areaN : 0, timings };
-  if (again && opts.secondLater) out.second = again;
+  if (again && opts.secondLater) out.second = () => again(true);
   if (opts.withGlareMask !== false) out.glareMaskImg = { width: w, height: h, factor, data: glare };
   return out;
 }
@@ -2412,18 +2433,15 @@ function secondLook(
   pieces: FoundPiece[],
   regions: FoundRegion[],
   expAt: (x: number, y: number) => number,
-): { pieces: FoundPiece[]; regions: FoundRegion[] } {
+  withCheck: boolean,
+): SecondLook {
   const { width: w, height: h } = ctx.img;
   const { range } = smooth;
   const f = ctx.factor;
   const c: BlobCtx = { ...ctx, white: ctx.white.slice(), cardZone: ctx.cardZone.slice() };
   for (let p = 0; p < grown.length; p++) if (grown[p]) c.cardZone[p] = 0;
   const piecePx = expAt(w / 2, h / 2);
-  const small = (o: number[]): Vec2[] => {
-    const r: Vec2[] = [];
-    for (let i = 0; i < o.length; i += 2) r.push([(o[i]! + 0.5) / f - 0.5, (o[i + 1]! + 0.5) / f - 0.5]);
-    return r;
-  };
+  const small = (o: number[]) => shrinkOutline(o, f);
   const outlines = pieces.map((p) => small(p.outlineImg));
   const borders = regions.map((r) => small(r.outlineImg));
 
@@ -2535,7 +2553,33 @@ function secondLook(
   const kept = new Set(order.filter(({ p, i }) => stays(p, i)).map(({ p }) => p));
   const keep = pieces.filter((p) => kept.has(p));
   const left = regions.filter((_, i) => !lit[i] && (loose[i] || big[i] || !extra.length || shareInside(borders[i]!, w, h, isNew) < SEG.objectCovered));
-  return { pieces: withoutPrint(cv, [...keep, ...good], sizeOf, small, c.img, smooth, allowed, piecePx), regions: left };
+  const out: SecondLook = { pieces: withoutPrint(cv, [...keep, ...good], sizeOf, small, c.img, smooth, allowed, piecePx), regions: left };
+  if (withCheck) out.check = outlineCheck(checkMaps({ width: w, height: h, rgb: c.img.rgb, range, table, flow, allowed }, Math.sqrt(piecePx)), f);
+  return out;
+}
+
+/** An outline in photo px, on the photo shrunk by f. */
+function shrinkOutline(o: number[], f: number): Vec2[] {
+  const r: Vec2[] = [];
+  for (let i = 0; i < o.length; i += 2) r.push([(o[i]! + 0.5) / f - 0.5, (o[i + 1]! + 0.5) / f - 0.5]);
+  return r;
+}
+
+/** The check of a photo's outlines. Made here, not in secondLook: it lives on until the scan ends, and must not keep that function's maps. */
+function outlineCheck(maps: CheckMaps, f: number): OutlineCheck {
+  return {
+    doubtful: (pieces, sidePx) =>
+      doubtfulOutlines(
+        maps,
+        pieces.map((p) => ({ outline: shrinkOutline(p.outlineImg, f), single: !p.flags.cut && !p.flags.clump, pale: Boolean(p.flags.weak) })),
+        sidePx / f,
+      ),
+    empty: (spots) =>
+      emptySpots(
+        maps,
+        spots.map((o) => shrinkOutline(o, f)),
+      ),
+  };
 }
 
 /** Share of an area's border that has a pixel of the mask within 6 px outside it. */

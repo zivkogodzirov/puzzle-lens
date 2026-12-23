@@ -59,6 +59,11 @@ export function upscaleCoord(v: number, scale: number): number {
 export interface FrameAnalyserOptions {
   /** Frames wider than this are shrunk before analysis (RESEARCH §5: ~960 px is plenty for markers). */
   analysisWidth: number;
+  /**
+   * Photos: read the sharpness with the longer side this many px long, so that one taken upright and one taken sideways can be
+   * compared (M10 part 5). Without it, on the picture the markers are looked for in.
+   */
+  sharpnessSide?: number;
 }
 
 const DEFAULTS: FrameAnalyserOptions = { analysisWidth: 960 };
@@ -177,7 +182,13 @@ export class FrameAnalyser {
     // 3. Sharpness = variance of the Laplacian
     t = performance.now();
     const sharpness = withScope((s) => {
-      cv.Laplacian(src, this.lap, cv.CV_16S, 3);
+      let pic = src;
+      const k = this.opts.sharpnessSide ? Math.max(1, Math.max(width, height) / this.opts.sharpnessSide) : scale;
+      if (Math.abs(k - scale) > 0.01) {
+        pic = s.keep(new cv.Mat());
+        cv.resize(this.gray, pic, new cv.Size(Math.round(width / k), Math.round(height / k)), 0, 0, cv.INTER_AREA);
+      }
+      cv.Laplacian(pic, this.lap, cv.CV_16S, 3);
       const mean = s.keep(new cv.Mat());
       const std = s.keep(new cv.Mat());
       cv.meanStdDev(this.lap, mean, std);

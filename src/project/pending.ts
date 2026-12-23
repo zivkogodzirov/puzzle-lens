@@ -29,7 +29,7 @@ export async function resolvePending(projectId: string, pendingId: string, intoI
       sizeMm: p.sizeMm,
       colour: p.colour,
       flags: p.flags,
-      bestPxPerMm: Math.max(p.bestPxPerMm, into.bestPxPerMm),
+      bestPxPerMm: p.bestPxPerMm,
       thumbBlobId: p.thumbBlobId ?? into.thumbBlobId,
       patch: p.patch ?? into.patch,
       seen: into.seen + p.seen,

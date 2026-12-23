@@ -20,13 +20,25 @@ import { readShape, READ_OK } from './shapeRead';
 import { refineClumps } from './splitClumps';
 import type { Cv } from './loadCv';
 import type { PixelBuffer } from './frameAnalyser';
-import { DEFAULT_PITCH_MM, estimatePxPerMm, findPieces, minAreaRect, type FindResult, type FoundPiece, type FoundRegion } from './pieceFinder';
-import { applyH, IDENTITY, mulH } from '../geo/homography';
+import {
+  DEFAULT_PITCH_MM,
+  estimatePxPerMm,
+  findPieces,
+  minAreaRect,
+  type FindResult,
+  type FoundPiece,
+  type FoundRegion,
+  type OutlineCheck,
+} from './pieceFinder';
+import { applyH, IDENTITY, invertH, mulH } from '../geo/homography';
 import { nominalIntrinsics } from '../geo/pose';
 import { registerPieces, type RegCatalogPiece, type Registration } from '../geo/registerPieces';
 import type { Mat3, TableModel, Vec2 } from '../project/types';
 
-export type PieceRowLike = RegCatalogPiece;
+export interface PieceRowLike extends RegCatalogPiece {
+  /** Its outline around its spot (mm): the scan then tells whether that is empty (ScanMarkerlessResult.gone). */
+  outlineMm?: number[];
+}
 
 export interface ScanMarkerlessOptions {
   catalog: PieceRowLike[];
@@ -85,6 +97,8 @@ export interface ScanMarkerlessResult {
   isNewFrame: boolean;
   /** The scale was measured from pale outlines only (WEAK_SCALE). */
   paleScale?: boolean;
+  /** Of the catalog's pieces given with an outline: those whose spot is seen empty in this photo. */
+  gone?: string[];
   /** Photo px per catalog mm (null when not registered). */
   pxPerMm: number | null;
   inliers: number;
@@ -140,6 +154,27 @@ export function flagPartOutlines<T extends Pick<FoundPiece, 'areaMm2' | 'flags' 
   if (areas.length < PART_OUTLINE.minSingles) return pieces;
   const limit = PART_OUTLINE.minShare * areas[areas.length >> 1]!;
   return pieces.map((p) => (single(p) && p.areaMm2 < limit ? { ...p, flags: { ...p.flags, weak: true, part: true } } : p));
+}
+
+/** The piece with its "?" set or taken away; what `weak` meant until then stays as `pale`. */
+function withDoubt(p: FoundPiece, doubt: boolean): FoundPiece {
+  const { weak: pale, ...flags } = p.flags;
+  return { ...p, flags: { ...flags, ...(pale ? { pale } : {}), ...(doubt ? { weak: true } : {}), checked: true } };
+}
+
+/** The known pieces (of those with an outline) whose spot is empty in this photo. */
+function emptied(check: OutlineCheck, catalog: PieceRowLike[], imgToCatalog: Mat3): string[] {
+  const toImg = invertH(imgToCatalog);
+  const known = catalog.filter((p) => p.outlineMm);
+  if (!toImg || !known.length) return [];
+  const empty = check.empty(
+    known.map((p) => {
+      const o: number[] = [];
+      for (let i = 0; i < p.outlineMm!.length; i += 2) o.push(...applyH(toImg, [p.table.x + p.outlineMm![i]!, p.table.y + p.outlineMm![i + 1]!]));
+      return o;
+    }),
+  );
+  return known.filter((_, i) => empty[i]).map((p) => p.id);
 }
 
 function scaleFrame(W: number, H: number, ppm: number): { imgToMm: Mat3; mmToImg: Mat3 } {
@@ -380,6 +415,16 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
   // match that then failed.
   const settled = res.pieces;
   const settledPxPerMm = ppm;
+  // The "?" (M10 part 5, src/cv/outlineCheck.ts): for an outline that misses a part or is a guess, whatever its colour. Last of all:
+  // until here `weak` means a pale piece, which the scale, the tilt and the splitting leave out. It still does where that can't be told
+  // (no second look on this table, a piece lying on something else).
+  const marked = (all: FoundPiece[]): FoundPiece[] => {
+    if (!res.check) return all;
+    const t5 = performance.now();
+    const doubt = res.check.doubtful(all, Math.sqrt(pieceAreaMm2) * ppm);
+    timings.check = performance.now() - t5;
+    return all.map((p, i) => (doubt[i] === null || p.flags.part ? p : withDoubt(p, doubt[i]!)));
+  };
   const empty = (): ScanMarkerlessResult => ({
     pieces: [],
     regions: res.regions,
@@ -407,7 +452,7 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
         res.pieces.filter((p) => !p.flags.split && !p.byEdge),
         { W, H, zoom: opts.zoom, pxPerMm: ppm },
       ) ?? IDENTITY;
-    const pieces = flagPartOutlines(res.pieces.map((p) => mapPiece(p, Hr)));
+    const pieces = marked(flagPartOutlines(res.pieces.map((p) => mapPiece(p, Hr))));
     timings.total = performance.now() - T0;
     return {
       pieces,
@@ -448,12 +493,14 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
     reg = again;
   }
   const Hc = reg.photoToCatalog;
-  const pieces = flagPartOutlines(res.pieces.map((p) => mapPiece(p, Hc)));
+  const pieces = marked(flagPartOutlines(res.pieces.map((p) => mapPiece(p, Hc))));
   const imgToCatalog = mulH(Hc, frame.imgToMm);
+  const gone = res.check && emptied(res.check, opts.catalog, imgToCatalog);
   t = performance.now();
   timings.total = t - T0;
   return {
     pieces,
+    gone,
     regions: res.regions.map((g) => mapRegion(g, Hc)),
     photoToCatalog: Hc,
     imgToCatalog,

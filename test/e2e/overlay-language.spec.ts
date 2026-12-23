@@ -89,7 +89,7 @@ async function seedPlacements(page: Page, pid: string, cols: number, rows: numbe
   );
 }
 
-/** The flags of some pieces (faint, touching). */
+/** The flags of some pieces ("?", touching). */
 async function flagPieces(page: Page, pid: string, flags: Array<Record<string, boolean>>) {
   await page.evaluate(
     async ([pid, flags]) => {
@@ -192,7 +192,7 @@ test.describe('Show my table', () => {
       [pieces, photo(pieces)] as const,
     );
     await seedPlacements(page, 'e2e-ov', 6, 5);
-    // Faint, touching, and a part outline (faint too).
+    // An outline that may miss a part, touching pieces, and a part outline ("?" too).
     await flagPieces(page, 'e2e-ov', [{ weak: true }, { clump: true }, { weak: true, part: true }]);
     // M9 part 4: the photo is on the Table tab (the default), in the page; the map button shows it full screen.
     await page.evaluate(() => (location.hash = '#/puzzle/e2e-ov'));
@@ -214,7 +214,7 @@ test.describe('Show my table', () => {
     const badges = svg.getByTestId('ov-badge');
     await expect(badges).toHaveCount(3);
     expect(await badges.evaluateAll((els) => els.map((e) => e.getAttribute('data-mark')).sort())).toEqual(['faint', 'faint', 'touching']);
-    // The touching badge is the split glyph, the faint one a "?".
+    // The touching badge is the split glyph, the other one a "?".
     await expect(svg.locator('[data-mark="touching"] path')).toHaveCount(1);
     await expect(svg.locator('[data-mark="faint"] text').first()).toHaveText('?');
 
@@ -244,7 +244,7 @@ test.describe('Show my table', () => {
     await expect(legend).toHaveAttribute('role', 'dialog');
     for (const words of [
       'Solid line: fine',
-      'faint outline',
+      'may miss a part of the piece',
       'touching pieces',
       'moved?',
       'not a piece',
@@ -335,7 +335,7 @@ test.describe('the live view', () => {
     expect(n).toBeGreaterThanOrEqual(Math.floor(0.85 * visible));
 
     await seedPlacements(page, id, 8, 6);
-    // Every 6th piece faint, every 6th (others) touching: some of them are in view.
+    // Every 6th piece with a "?", every 6th (others) touching: some of them are in view.
     await flagPieces(
       page,
       id,

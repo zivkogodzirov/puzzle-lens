@@ -41,13 +41,22 @@ describe('pieces to check', () => {
       answers: [{ pieceId: 'new', col: 1, row: 1, rot: 0, fits: false, at: 1, grid: '28x36', verdict: 'strong', p: 0.9, rank: 0, from: 'piece', mode: 'whole' }],
     });
     await db().pieces.bulkPut([
-      piece(p.id, 'old', 100, { status: 'missing', seen: 3 }),
-      piece(p.id, 'new', 250, { status: 'pending', maybe: ['old'], table: { x: 250, y: 40, angleDeg: 30, lastSeen: 2, snapId: 's2' } }),
+      piece(p.id, 'old', 100, { status: 'missing', seen: 3, bestPxPerMm: 8, flags: { checked: true } }),
+      piece(p.id, 'new', 250, {
+        status: 'pending',
+        maybe: ['old'],
+        table: { x: 250, y: 40, angleDeg: 30, lastSeen: 2, snapId: 's2' },
+        outlineMm: [-9, -9, 9, -9, 9, 5, -9, 5],
+        areaMm2: 252,
+        flags: { weak: true, checked: true },
+      }),
     ]);
     await resolvePending(p.id, 'new', 'old');
     const rows = await db().pieces.toArray();
     expect(rows.map((r) => r.id)).toEqual(['old']);
     expect(rows[0]).toMatchObject({ status: 'table', table: { x: 250, y: 40, angleDeg: 30 }, thumbBlobId: 'thumb-new', seen: 4, maybe: null });
+    // With the new outline goes all that belongs to it: its size, its "?" and how sharp its photo was.
+    expect(rows[0]).toMatchObject({ outlineMm: [-9, -9, 9, -9, 9, 5, -9, 5], areaMm2: 252, bestPxPerMm: 5, flags: { weak: true, checked: true } });
     expect((await getProject(p.id))!.answers![0]!.pieceId).toBe('old');
   });
 

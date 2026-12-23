@@ -1,11 +1,14 @@
 /**
  * Outlines found only in part (src/cv/scanMarkerless.ts PART_OUTLINE): a single piece much smaller
  * than the photo's other single pieces is marked `part` and `weak`; its sides are not read.
+ * And outlines found to be wrong (src/project/pieceFlags.ts): their sides don't tell the kind of piece.
  */
 import { describe, expect, it } from 'vitest';
 import { flagPartOutlines, PART_OUTLINE } from '../../src/cv/scanMarkerless';
 import { readPiece } from '../../src/cv/readPiece';
-import type { PieceFlags } from '../../src/project/types';
+import { pieceGroup } from '../../src/app/screens/puzzle/shared';
+import type { PieceFlags, PieceRow } from '../../src/project/types';
+import { generatePuzzle } from '../synth/index';
 
 const piece = (areaMm2: number, flags: PieceFlags = {}) => ({ areaMm2, flags });
 
@@ -58,5 +61,49 @@ describe('readPiece of an outline found only in part', () => {
     expect(part!.sides).toBe('uuuu');
     expect(part!.sideConf).toEqual([0, 0, 0, 0]);
     expect(part!.fp).toEqual(full!.fp);
+  });
+});
+
+describe('corner, edge or inside piece, from an outline with a "?"', () => {
+  const PX = 6;
+  const puzzle = generatePuzzle({ cols: 6, rows: 4, cellMm: [17.8, 19.4], seed: 21 });
+  const [corner, edge, inside] = [0, 1, 7].map((i) => puzzle.pieces[i]!.outlineMm);
+  const w = 260;
+  const data = new Uint8ClampedArray(w * w * 4).map((_, i) => (i % 4 === 3 ? 255 : (i * 7) % 255));
+  const photo = { data, width: w, height: w, stride: w * 4 };
+  /** The outline in the photo, its middle at 130, 130. */
+  const inPhoto = (o: number[]) => {
+    const mid = [0, 1].map((k) => o.filter((_, i) => i % 2 === k).reduce((a, v) => a + v, 0) / (o.length / 2));
+    return o.map((v, i) => 130 + PX * (v - mid[i % 2]!));
+  };
+  const read = (o: number[], flags: PieceFlags) => readPiece(photo, { outlineImg: inPhoto(o), flags }, PX)!;
+  const group = (o: number[], flags: PieceFlags) => pieceGroup({ outlineMm: o, flags } as PieceRow, null);
+
+  it('is not known when the outline was found to be wrong', () => {
+    for (const flags of [
+      { weak: true, checked: true },
+      { weak: true, checked: true, pale: true },
+      { weak: true, part: true },
+    ])
+      for (const o of [corner!, edge!, inside!]) {
+        expect(read(o, flags).sure).toBe(false);
+        expect(group(o, flags)).toBe('unsure');
+      }
+    // Most of its sides are right, so they still count for something.
+    expect(read(edge!, { weak: true, checked: true }).sides).toBe(read(edge!, {}).sides);
+  });
+
+  it('is known when it is right, or when the "?" only says that the piece is pale', () => {
+    for (const flags of [{}, { checked: true }, { checked: true, pale: true }, { weak: true }])
+      for (const [o, kind, flats] of [
+        [corner!, 'corner', 2],
+        [edge!, 'edge', 1],
+        [inside!, 'interior', 0],
+      ] as const) {
+        const r = read(o, flags);
+        expect(r.sure).toBe(true);
+        expect(r.flats.filter(Boolean)).toHaveLength(flats);
+        expect(group(o, flags)).toBe(kind);
+      }
   });
 });

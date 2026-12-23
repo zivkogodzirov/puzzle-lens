@@ -11,10 +11,16 @@
  * moved. Pieces that left and matched nothing are marked "missing" (not on the table any more; they
  * come back if found at that spot again). Full fingerprints for lookalikes come in M5.
  *
+ * Touching pieces (M10 part 5): a spot where pieces touch is one outline, and the known single pieces in
+ * it are still there. The others share one row, a group's (flags.clump): it stands for as many pieces
+ * as have no row of their own (flags.touching), whatever that outline looks like, and goes as soon as
+ * each has one. So the rows on the table always add up to the pieces that lie there.
+ *
  * Batches (M7): pieces set aside when a new batch was started have no spot on the new table, and
  * by default they are not matched by their picture either (BATCH): a piece spread out again in a
  * new batch is read as a new piece.
  */
+import { isRight, isWrong, piecesIn } from './pieceFlags';
 import type { PieceFlags, PiecePatchInfo, PieceRow, Vec2 } from './types';
 import { fingerprintDistance } from '../cv/fingerprint';
 
@@ -58,6 +64,8 @@ export interface MergePlan {
   pending: number;
   merged: Array<{ from: string; into: string }>;
   removed: string[];
+  /** Pieces that groups of touching ones stood for before this photo and no longer do: so many of the new rows aren't new pieces (M10 part 5). */
+  ungrouped: number;
 }
 
 /** Two sightings are the same piece when their centres are this close (share of the piece's size)… */
@@ -100,6 +108,29 @@ export const MOVED_FP_COST_FREE = 24;
  */
 export const SAME_PIECE_FP_VETO = 20;
 export const SAME_PIECE_SHAPE_VETO = 1.1;
+/**
+ * …but not when one of the two outlines lies this much inside the other: that is one piece, outlined too small in one of the photos (a part
+ * the table's colour is seldom noticed), and its picture was taken from that part. On the owner's photos all 14 known pieces refused by the
+ * rule above and then added a second time were such ones (at least 92 %); of other pieces put down at random on a known spot 6 of 22,392.
+ */
+export const SAME_PIECE_INSIDE = 0.9;
+/**
+ * Something else with this much of the smaller outline on a known group of touching pieces: that group isn't there any more, two things
+ * can't lie on the same spot. On the photo pairs a neighbour covers at most 0.16 of it (outlines not quite in the same place), a piece that
+ * was pushed there 0.26 and more. Touching pieces with this much of a known piece's spot under them, too: it is one of them.
+ */
+export const GROUP_COVERED = 0.2;
+/**
+ * A spot where pieces touch holds more than the known single pieces in it when their outlines leave room for another one, and so much of a
+ * piece is left of its area without theirs (which stays the same when they were moved a little). Room is only what is `wide` across both
+ * ways (× a piece's side): not the rim of a loose outline, nor the gaps between the known pieces, which add up in a big spot. A piece fills
+ * `filled` of its area that way, the rest are its knobs and corners. In the spots with known pieces of the photo pairs (by eye): at most
+ * 0.14 of a piece's room where they were all there is (0.64 with one moved, but then 0.03 of a piece's area), and from 0.64 and 0.59 where
+ * there was one more.
+ */
+export const GROUP_REST = { wide: 0.25, room: 0.4, area: 0.5, filled: 0.85 };
+/** A photo shows all of a known group's spot when that lies so far inside its edge (mm): two photos don't fit together better than that. */
+export const GROUP_EDGE = 2;
 export const MOVED_SHAPE_WEIGHT = 6;
 export const MOVED_MARGIN_ABS = 3;
 export const MOVED_AREA_FP = 0.35;
@@ -124,6 +155,11 @@ export const BATCH = {
 };
 /** A fragment (an unmatched blob lying this much inside a piece already matched in this photo) is part of it. */
 export const FRAGMENT_OVERLAP = 0.5;
+/**
+ * Two photos' outlines of a piece agree when they share at least this much of what they cover together. On the owner's photos: 80 % of
+ * the pairs of right ones do, 5 % of those of a right and a wrong one (M10 part 5).
+ */
+export const SAME_OUTLINE = 0.85;
 /** A piece is marked missing only by a photo with at least this × its best pixels per mm. */
 export const MISSING_MIN_SHARPNESS = 0.85;
 /** A known spot counts as in view when at least this × the piece's size from the view's edge. */
@@ -230,6 +266,25 @@ function bounds(o: number[]): [number, number, number, number] {
   return [x0, y0, x1, y1];
 }
 
+/** Where the line at height y crosses an outline, from left to right: it runs inside from the 1st to the 2nd, the 3rd to the 4th… */
+function crossings(o: number[], y: number): number[] {
+  const at: number[] = [];
+  const n = o.length / 2;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const yi = o[2 * i + 1]!;
+    const yj = o[2 * j + 1]!;
+    if (yi > y === yj > y) continue;
+    at.push(((o[2 * j]! - o[2 * i]!) * (y - yi)) / (yj - yi) + o[2 * i]!);
+  }
+  return at.sort((p, q) => p - q);
+}
+
+/**
+ * Outlines are counted on a grid of at most so many lines each way: from a very steep photo, something far behind the table can come out
+ * metres or kilometres wide.
+ */
+const MAX_LINES = 2000;
+
 /**
  * How much two outlines (absolute mm, flat) overlap: the shared area ÷ the smaller outline's area
  * (0–1), counted on a 0.5 mm grid.
@@ -243,11 +298,58 @@ export function outlineOverlap(a: number[], b: number[]): number {
   const x1 = Math.min(ax1, bx1);
   const y1 = Math.min(ay1, by1);
   if (x1 <= x0 || y1 <= y0) return 0;
-  const step = 0.5;
+  const step = Math.max(0.5, (x1 - x0) / MAX_LINES, (y1 - y0) / MAX_LINES);
   let both = 0;
-  for (let y = y0 + step / 2; y < y1; y += step) for (let x = x0 + step / 2; x < x1; x += step) if (inPoly(a, x, y) && inPoly(b, x, y)) both++;
+  for (let y = y0 + step / 2; y < y1; y += step) {
+    const inA = crossings(a, y);
+    const inB = crossings(b, y);
+    for (let x = x0 + step / 2, i = 0, j = 0; x < x1; x += step) {
+      while (i < inA.length && inA[i]! <= x) i++;
+      while (j < inB.length && inB[j]! <= x) j++;
+      if (i % 2 && j % 2) both++;
+    }
+  }
   const smaller = Math.min(polyArea(a), polyArea(b));
   return smaller > 0 ? Math.min(1, (both * step * step) / smaller) : 0;
+}
+
+/** Whether the outlines of a known piece and a found one may touch, by where they lie and how big they are (outlineOverlap takes longer). */
+const mayMeet = (p: PieceRow, f: FoundForCatalog): boolean =>
+  Math.hypot(p.table.x - f.centreMm[0], p.table.y - f.centreMm[1]) < Math.hypot(...p.sizeMm) + Math.hypot(...f.sizeMm);
+
+/** How much room an outline (absolute mm) has besides the others in it (mm²): where a free square of `wide` mm fits. */
+function roomLeft(o: number[], others: number[][], wide: number): number {
+  const [x0, y0, x1, y1] = bounds(o);
+  const cell = Math.max(1, (x1 - x0) / MAX_LINES, (y1 - y0) / MAX_LINES);
+  const w = Math.ceil((x1 - x0) / cell);
+  const h = Math.ceil((y1 - y0) / cell);
+  const need = Math.max(1, Math.round(wide / cell));
+  // Cells of 1 mm (and an empty one all round): 1 where it is free, then the side of the biggest free square that ends there.
+  const row = w + 2;
+  const side = new Uint16Array(row * (h + 2));
+  for (let j = 0; j < h; j++) {
+    const line = side.subarray((j + 1) * row + 1, (j + 2) * row - 1);
+    const mark = (q: number[], v: number) => {
+      const at = crossings(q, y0 + (j + 0.5) * cell).map((x) => Math.max(0, Math.ceil((x - x0) / cell - 0.5)));
+      for (let k = 0; k + 1 < at.length; k += 2) line.fill(v, at[k], at[k + 1]);
+    };
+    mark(o, 1);
+    for (const q of others) mark(q, 0);
+  }
+  for (let at = row; at < side.length; at++) if (side[at]) side[at] = 1 + Math.min(side[at - 1]!, side[at - row]!, side[at - row - 1]!);
+  // From the other end: the cells that lie in a square as wide as needed, by how much further it reaches.
+  let room = 0;
+  for (let at = side.length - row - 1; at > row; at--) {
+    side[at] = side[at]! >= need ? need : Math.max(1, side[at + 1]!, side[at + row]!, side[at + row + 1]!) - 1;
+    if (side[at]) room++;
+  }
+  return room * cell * cell;
+}
+
+/** Whether two outlines of a piece (about its middle) cover the same area. */
+function sameOutline(a: number[], b: number[]): boolean {
+  const both = outlineOverlap(a, b) * Math.min(polyArea(a), polyArea(b));
+  return both >= SAME_OUTLINE * (polyArea(a) + polyArea(b) - both);
 }
 
 /** A known piece's outline in table mm (absolute). */
@@ -288,11 +390,15 @@ export function planMerge(
     patchId?: (pieceId: string) => string;
     /** The photo's view on the table (catalog mm, a polygon). Without it, moved pieces aren't looked for. */
     view?: Vec2[] | null;
+    /** Known pieces whose spot the photo shows empty (ids; ScanMarkerlessResult.gone). */
+    gone?: string[] | null;
   },
 ): MergePlan {
   // Missing pieces too: found again at their old spot, they are simply back.
   const onTable = existing.filter((p) => p.status === 'table' || p.status === 'pending' || p.status === 'missing');
   const taken = new Set<string>();
+  /** Known pieces whose spot this photo shows empty. */
+  const gone = new Set(ctx.gone);
   const updates: PieceRow[] = [];
   const added: PieceRow[] = [];
   /** Rows that go: pending rows settled (below), and parts of a piece cut wrongly (M10 split). */
@@ -317,14 +423,15 @@ export function planMerge(
   let skipped = 0;
   /**
    * Another piece put down on a known piece's spot: both printed pictures read, and very different
-   * (beyond any same-piece pair seen in testing), so it is not that piece (M5 part 3).
+   * (beyond any same-piece pair seen in testing), so it is not that piece (M5 part 3). Unless one is a part of the other.
    */
   const vetoed = (f: FoundForCatalog, p: PieceRow): boolean => {
     const a = f.patch?.fp;
     const b = p.patch?.fp;
     if (!a?.length || !b?.length || f.flags.weak || p.flags.weak) return false;
     if (fingerprintDistance(a, b, f.patch?.sides, p.patch?.sides).d <= SAME_PIECE_FP_VETO) return false;
-    return shapeDistance(shapeSignature(relativeOutline(f.outlineMm, f.centreMm)), shapeSignature(p.outlineMm)) > SAME_PIECE_SHAPE_VETO;
+    if (shapeDistance(shapeSignature(relativeOutline(f.outlineMm, f.centreMm)), shapeSignature(p.outlineMm)) <= SAME_PIECE_SHAPE_VETO) return false;
+    return outlineOverlap(absoluteOutline(p), f.outlineMm) < SAME_PIECE_INSIDE;
   };
   /** Found pieces matched to nobody by position (index into found), to try as moved pieces. */
   const unmatched: number[] = [];
@@ -332,18 +439,75 @@ export function planMerge(
   const matched = new Set<number>();
   // Biggest, clearest pieces first, so a clump can't steal a single piece's match.
   const order = found.map((f, i) => i).sort((a, b) => Number(Boolean(found[a]!.flags.clump)) - Number(Boolean(found[b]!.flags.clump)));
+  /** Whether the photo shows all of a known group's spot: also none of its pieces cut off by the edge (that gets no row, it would be lost). */
+  const showsAll = (spot: number[], p: PieceRow): boolean => {
+    const view = ctx.view;
+    if (!view || view.length < 3 || !spot.every((x, k) => k % 2 === 1 || insideBy(view, [x, spot[k + 1]!]) >= GROUP_EDGE)) return false;
+    return !found.some((f) => f.flags.cut && mayMeet(p, f) && outlineOverlap(spot, f.outlineMm) >= GROUP_COVERED);
+  };
+  /** How far an outline can be trusted: only a part, wrong, a pale piece nobody checked, no "?". */
+  const trust = (p: PieceFlags) => (p.part ? 0 : isWrong(p) ? 1 : p.weak ? 2 : 3);
+  // Known pieces by themselves, and known groups of touching ones. `whole`: the photo shows all of a group's spot, so it tells what lies
+  // there now (else the group stays what it was). `on`: the pieces found by themselves in its place.
+  const singles = onTable.filter((p) => !p.flags.clump);
+  const groups = onTable
+    .filter((p) => p.flags.clump)
+    .map((p) => {
+      const spot = absoluteOutline(p);
+      return { p, spot, whole: showsAll(spot, p), on: [] as number[] };
+    });
+  /** The spots where pieces touch in this photo, each with the known single pieces found in it. */
+  const spots = new Map<number, PieceRow[]>();
+  found.forEach((f, i) => f.flags.clump && !f.flags.cut && spots.set(i, []));
+  /** All that a row says about its piece, as this photo shows it. */
+  const asSeen = (f: FoundForCatalog) => ({
+    updatedAt: ctx.now,
+    // Its outline is stored relative to the centre and turned with the piece.
+    table: { x: f.centreMm[0], y: f.centreMm[1], angleDeg: f.angleDeg, lastSeen: ctx.now, snapId: ctx.snapId },
+    outlineMm: relativeOutline(f.outlineMm, f.centreMm),
+    areaMm2: f.areaMm2,
+    sizeMm: f.sizeMm,
+    colour: { meanLab: f.meanLab, hueHist: f.hueHist },
+    bestPxPerMm: ctx.pxPerMm,
+    flags: { ...f.flags },
+  });
+  /** A known piece that is there, though not seen on its own: all stays as it was. */
+  const stillThere = (p: PieceRow): void => {
+    taken.add(p.id);
+    updates.push({
+      ...p,
+      updatedAt: ctx.now,
+      status: p.status === 'pending' ? 'pending' : 'table',
+      table: { ...p.table, lastSeen: ctx.now, snapId: ctx.snapId },
+      seen: p.seen + 1,
+    });
+  };
+  /**
+   * Whether this photo may simply have missed a piece that is there (it then stays on the table): one much blurrier than its best one, and
+   * any photo a pale piece or one with a "?".
+   */
+  const mayBeMissed = (p: PieceRow): boolean => Boolean(p.flags.pale || p.flags.weak || ctx.pxPerMm < MISSING_MIN_SHARPNESS * p.bestPxPerMm);
+  /** The picture of a row that takes all of this photo's sighting. */
+  const takeThumb = (f: FoundForCatalog, row: PieceRow): void => {
+    if (!f.thumb) return;
+    row.thumbBlobId ??= ctx.thumbId(row.id);
+    thumbs.push({ id: row.thumbBlobId, blob: f.thumb });
+  };
   for (const i of order) {
     const f = found[i]!;
+    // Touching pieces: below, when it is known which pieces lie elsewhere. (One about a piece big may be a single one.)
+    if (spots.has(i) && piecesIn(f.flags) > 1) continue;
     const size = Math.max(f.sizeMm[0], f.sizeMm[1], 1);
     let best: PieceRow | null = null;
     let bestD = Infinity;
-    for (const p of onTable) {
+    for (const p of singles) {
       if (taken.has(p.id)) continue;
       const d = Math.hypot(p.table.x - f.centreMm[0], p.table.y - f.centreMm[1]);
       if (d > SAME_PIECE_DIST * size || d >= bestD) continue;
       const areaDiff = Math.abs(p.areaMm2 - f.areaMm2) / Math.max(p.areaMm2, f.areaMm2, 1);
       // M10 split: a piece cut from touching ones is only as big as the cut: its size is not compared.
-      if (areaDiff > SAME_PIECE_AREA && !f.flags.cut && !f.flags.split && !p.flags.split) continue;
+      const cutOut = f.flags.split || p.flags.split;
+      if (areaDiff > SAME_PIECE_AREA && !f.flags.cut && !cutOut) continue;
       if (vetoed(f, p)) continue;
       best = p;
       bestD = d;
@@ -352,7 +516,7 @@ export function planMerge(
     // a shadow or glare added) is still that piece when the outlines overlap well (M5 part 3).
     if (!best && !f.flags.clump) {
       let bestO = SAME_PIECE_OVERLAP;
-      for (const p of onTable) {
+      for (const p of singles) {
         if (taken.has(p.id)) continue;
         const reach = 0.5 * Math.max(size, p.sizeMm[0], p.sizeMm[1]);
         if (Math.hypot(p.table.x - f.centreMm[0], p.table.y - f.centreMm[1]) > reach) continue;
@@ -366,20 +530,34 @@ export function planMerge(
     if (best) {
       taken.add(best.id);
       matched.add(i);
-      // A sharper photo replaces the outline, but never a whole piece by a part of it (a pale edge
-      // missed, a "weak" read), while a fuller read replaces a partial one.
-      // (A row known only from a cut is not compared by size: the cut may have given it a neighbour's part, review 2026-11-11.)
-      const partial = (f.flags.weak && !best.flags.weak) || (!best.flags.split && f.areaMm2 < 0.75 * best.areaMm2);
-      const fuller = Boolean(best.flags.weak) && !f.flags.weak && f.areaMm2 > best.areaMm2;
+      // An outline that was checked and is right replaces a wrong one, whatever their sizes and the sharpness, and one that nobody
+      // checked (then a "?" only says that the piece is pale). That one not from a much blurrier photo: where the two agree there, the
+      // known one is right as well, and stays.
+      const unchecked = isRight(f.flags) && !best.flags.checked && !best.flags.part && !best.flags.cut;
+      const blurrier = ctx.pxPerMm < MISSING_MIN_SHARPNESS * best.bestPxPerMm;
+      const righted = (isRight(f.flags) && isWrong(best.flags)) || (unchecked && !blurrier);
+      const agrees = () => sameOutline(best.outlineMm, relativeOutline(f.outlineMm, f.centreMm));
+      const confirmed = unchecked && blurrier && agrees();
+      const fuller = Boolean(best.flags.weak) && !f.flags.weak && f.areaMm2 > best.areaMm2 && !confirmed;
       // M10 split: a piece known only from a cut (flags.split) takes its whole outline when seen on its own.
       const whole = Boolean(best.flags.split) && !f.flags.split;
-      const sharper = (ctx.pxPerMm > best.bestPxPerMm * 1.15 || fuller || whole) && !f.flags.cut && !f.flags.clump && !partial;
+      // A sharper photo replaces it too, but never an outline by one that can be trusted less, nor a whole piece by a part of it. A right
+      // one gives way only to another right one, or to one that agrees with it.
+      // (A row known only from a cut is not compared by size: the cut may have given it a neighbour's part, review 2026-11-11.)
+      const partial =
+        trust(f.flags) < trust(best.flags) ||
+        (isRight(best.flags) && !isRight(f.flags) && !agrees()) ||
+        (!best.flags.split && !righted && f.areaMm2 < 0.75 * best.areaMm2);
+      const sharper = (ctx.pxPerMm > best.bestPxPerMm * 1.15 || righted || fuller || whole) && !f.flags.cut && !f.flags.clump && !partial;
+      // Seen only in part (cut off by the photo's edge; or the known outline stays, and one of the two lies in the other, larger one): then
+      // the middle of what was seen is not the piece's, and its spot stays too.
+      const inPart = f.flags.cut || (!sharper && !agrees() && outlineOverlap(absoluteOutline(best), f.outlineMm) >= SAME_PIECE_INSIDE);
       const next: PieceRow = {
         ...best,
         updatedAt: ctx.now,
         table: {
-          x: f.flags.cut ? best.table.x : f.centreMm[0],
-          y: f.flags.cut ? best.table.y : f.centreMm[1],
+          x: inPart ? best.table.x : f.centreMm[0],
+          y: inPart ? best.table.y : f.centreMm[1],
           angleDeg: sharper ? f.angleDeg : best.table.angleDeg,
           lastSeen: ctx.now,
           snapId: ctx.snapId,
@@ -394,11 +572,7 @@ export function planMerge(
         next.colour = { meanLab: f.meanLab, hueHist: f.hueHist };
         next.bestPxPerMm = ctx.pxPerMm;
         next.flags = { ...f.flags };
-        if (f.thumb) {
-          const id = best.thumbBlobId ?? ctx.thumbId(best.id);
-          next.thumbBlobId = id;
-          thumbs.push({ id, blob: f.thumb });
-        }
+        takeThumb(f, next);
         next.patch = takePatch(f, best.id, best.patch);
         // M10 split (review 2026-11-11): the other parts cut from the same blob whose centres lie inside this whole outline were
         // the same piece cut wrongly (one piece cut in 2–4): they go, or they would stay "on the table" for good (each covered).
@@ -409,16 +583,42 @@ export function planMerge(
             taken.add(p.id);
             removed.push(p.id);
           }
-      } else if (!best.patch && f.patch && !f.flags.cut && !f.flags.clump) next.patch = takePatch(f, best.id, null);
+      } else {
+        if (confirmed) {
+          const { weak: pale, ...known } = best.flags;
+          next.flags = { ...known, ...(pale || f.flags.pale ? { pale: true } : {}), checked: true };
+        }
+        if (!best.patch && f.patch && !f.flags.cut && !f.flags.clump) next.patch = takePatch(f, best.id, null);
+      }
       updates.push(next);
       continue;
     }
-    if (f.flags.cut) {
-      skipped++;
-      continue;
-    }
-    unmatched.push(i);
+    if (spots.has(i)) continue;
+    // Not a known piece, in the place of a known group: one of its pieces.
+    const group = groups.find((g) => outlineOverlap(g.spot, f.outlineMm) >= SAME_PIECE_OVERLAP);
+    if (group) group.on.push(i);
+    else if (f.flags.cut) skipped++;
+    else unmatched.push(i);
   }
+  // A known group is told apart by a photo that shows all of its spot, and there a piece by itself (outlined no worse than the group),
+  // touching ones, or mostly bare table: each piece gets a row (below). By any other photo it is only seen again, and what lies in its place
+  // is a part of it. One outline about as big as a group of two or more is only taken for a single piece in a sharper photo.
+  for (const g of groups) {
+    const asOne = piecesIn(g.p.flags) === 1 || ctx.pxPerMm > g.p.bestPxPerMm * 1.15;
+    const clear = g.on.some((i) => {
+      const f = found[i]!;
+      return trust(f.flags) >= Math.max(2, trust(g.p.flags)) && (asOne || f.areaMm2 < 0.75 * g.p.areaMm2);
+    });
+    const apart = g.whole && (gone.has(g.p.id) || clear || [...spots.keys()].some((i) => outlineOverlap(g.spot, found[i]!.outlineMm) >= GROUP_COVERED));
+    if (!apart && g.on.length) stillThere(g.p);
+    for (const i of g.on) {
+      if (apart) unmatched.push(i);
+      else matched.add(i);
+    }
+  }
+  unmatched.sort((a, b) => a - b);
+  /** The rows seen in this photo so far, by a piece found by itself. */
+  const matchedRows = updates.slice();
 
   // Moved pieces. Known pieces whose spot is well inside this photo and empty have left it.
   let moved = 0;
@@ -430,13 +630,17 @@ export function planMerge(
       if (taken.has(p.id) || (p.status !== 'table' && p.status !== 'pending')) continue;
       const size = Math.max(p.sizeMm[0], p.sizeMm[1], 1);
       if (insideBy(ctx.view, [p.table.x, p.table.y]) < VIEW_INSET * size) continue;
-      // Something over the spot that could be this piece unrecognised (a clump, a weak or cut blob)
-      // means it may still be there. A clean single piece nearby that matched nothing does not: it
-      // may be this very piece, moved a little (the owner's case).
+      // Something over the spot that could be this piece unrecognised (a clump, a cut blob, an outline
+      // with a "?") means it may still be there. A clean single piece nearby that matched nothing does
+      // not: it may be this very piece, moved a little (the owner's case). Nor does anything near a spot that is seen empty, but a piece cut
+      // off by the photo's edge: that gets no row, so it may be this one. Where no photo tells what is empty (printed markers), touching
+      // pieces beside a spot don't either: on a part of it, they hold it (below).
+      const mayHide = (f: FoundForCatalog, i: number) => {
+        if (gone.has(p.id)) return f.flags.cut && !matched.has(i);
+        return f.flags.cut || matched.has(i) || (f.flags.clump ? ctx.gone : f.flags.weak);
+      };
       const covered = found.some(
-        (f, i) =>
-          (f.flags.clump || f.flags.weak || f.flags.cut || matched.has(i)) &&
-          Math.hypot(f.centreMm[0] - p.table.x, f.centreMm[1] - p.table.y) < 0.5 * (size + Math.max(f.sizeMm[0], f.sizeMm[1])) * 0.8,
+        (f, i) => mayHide(f, i) && Math.hypot(f.centreMm[0] - p.table.x, f.centreMm[1] - p.table.y) < 0.5 * (size + Math.max(f.sizeMm[0], f.sizeMm[1])) * 0.8,
       );
       if (!covered) left.push(p);
     }
@@ -453,7 +657,7 @@ export function planMerge(
   // look covered by a neighbour, or by another piece put down nearby); the fingerprint and the
   // clear-margin rule decide.
   const candidates = existing.filter(
-    (p) => !taken.has(p.id) && (p.status === 'table' || p.status === 'pending' || p.status === 'missing' || p.status === 'aside'),
+    (p) => !taken.has(p.id) && !p.flags.clump && (p.status === 'table' || p.status === 'pending' || p.status === 'missing' || p.status === 'aside'),
   );
   const free = (p: PieceRow) => leftIds.has(p.id) || p.status === 'missing' || p.status === 'aside' || outOfView(p);
   // Set-aside pieces can't be taken back while BATCH.asideCost < 0 (every pair with one is refused
@@ -470,43 +674,25 @@ export function planMerge(
     return s;
   };
   const newOnes: number[] = [];
-  const matchedRows = new Map(updates.map((u) => [u.id, u]));
+  /** A piece found in two parts: most of this one lies in a piece already matched in this photo. */
+  const isFragment = (f: FoundForCatalog): boolean => {
+    const fArea = Math.max(1, f.areaMm2);
+    return matchedRows.some(
+      (p) =>
+        Math.hypot(p.table.x - f.centreMm[0], p.table.y - f.centreMm[1]) < Math.max(p.sizeMm[0], p.sizeMm[1], 1) &&
+        (outlineOverlap(absoluteOutline(p), f.outlineMm) * Math.min(fArea, p.areaMm2)) / fArea >= FRAGMENT_OVERLAP,
+    );
+  };
   /** Sightings to compare with the candidates (index into found). */
   const toMatch: number[] = [];
   for (const i of unmatched) {
-    const f = found[i]!;
-    // Touching pieces already known (their centres inside the blob): those pieces, still there.
-    if (f.flags.clump) {
-      const inside = onTable.filter((p) => !taken.has(p.id) && inPoly(f.outlineMm, p.table.x, p.table.y));
-      if (inside.length) {
-        for (const p of inside) {
-          taken.add(p.id);
-          updates.push({
-            ...p,
-            updatedAt: ctx.now,
-            status: p.status === 'pending' ? 'pending' : 'table',
-            table: { ...p.table, lastSeen: ctx.now, snapId: ctx.snapId },
-            seen: p.seen + 1,
-          });
-        }
-        continue;
-      }
-    }
-    // A fragment of a piece already matched in this photo (a piece found in two parts).
-    const fArea = Math.max(1, f.areaMm2);
-    if (
-      [...matchedRows.values()].some(
-        (p) =>
-          Math.hypot(p.table.x - f.centreMm[0], p.table.y - f.centreMm[1]) < Math.max(p.sizeMm[0], p.sizeMm[1], 1) &&
-          (outlineOverlap(absoluteOutline(p), f.outlineMm) * Math.min(fArea, p.areaMm2)) / fArea >= FRAGMENT_OVERLAP,
-      )
-    ) {
+    if (isFragment(found[i]!)) {
       skipped++;
       continue;
     }
     // (All candidates, set-aside ones too, as before 2026-11-10: new pieces keep the order they are
     // added in, and with it their ids.)
-    if (f.flags.clump || !candidates.length) {
+    if (!candidates.length) {
       newOnes.push(i);
       continue;
     }
@@ -600,30 +786,71 @@ export function planMerge(
     taken.add(best.id);
     moved++;
     if (best.status === 'aside') back++;
-    const sharper = ctx.pxPerMm > best.bestPxPerMm * 1.15 && !f.flags.weak;
-    const next: PieceRow = {
-      ...best,
-      updatedAt: ctx.now,
-      status: 'table',
-      table: { x: f.centreMm[0], y: f.centreMm[1], angleDeg: f.angleDeg, lastSeen: ctx.now, snapId: ctx.snapId },
-      // Its outline is stored relative to the centre and turned with the piece: take this photo's.
-      outlineMm: relativeOutline(f.outlineMm, f.centreMm),
-      seen: best.seen + 1,
-    };
-    if (sharper) {
-      next.areaMm2 = f.areaMm2;
-      next.sizeMm = f.sizeMm;
-      next.colour = { meanLab: f.meanLab, hueHist: f.hueHist };
-      next.bestPxPerMm = ctx.pxPerMm;
-      next.flags = { ...f.flags };
-    }
-    if (f.thumb) {
-      const id = best.thumbBlobId ?? ctx.thumbId(best.id);
-      next.thumbBlobId = id;
-      thumbs.push({ id, blob: f.thumb });
-    }
+    const next: PieceRow = { ...best, ...asSeen(f), status: 'table', seen: best.seen + 1 };
+    takeThumb(f, next);
     next.patch = takePatch(f, best.id, best.patch);
     updates.push(next);
+  }
+  // The spots where pieces touch, now that the pieces seen by themselves have their rows. Known single pieces not seen elsewhere are still
+  // there: those whose middle lies in such a spot, and those with a part of their own spot under it (they were pushed against the others),
+  // unless the photo shows that empty.
+  const blobs = [...spots.keys()];
+  for (const p of singles) {
+    if (taken.has(p.id) || p.status === 'missing') continue;
+    const near = blobs.filter((k) => mayMeet(p, found[k]!));
+    const i =
+      near.find((k) => inPoly(found[k]!.outlineMm, p.table.x, p.table.y)) ??
+      (gone.has(p.id) ? undefined : near.find((k) => outlineOverlap(absoluteOutline(p), found[k]!.outlineMm) >= GROUP_COVERED));
+    if (i === undefined) continue;
+    spots.get(i)!.push(p);
+    stillThere(p);
+  }
+  let ungrouped = 0;
+  /** Pieces a known group stood for on the table (in a list from before M10 part 5 it may be a missing one). */
+  const stoodFor = (p: PieceRow) => (p.status === 'missing' ? 0 : piecesIn(p.flags));
+  /** What a new group's row stands for (index into found). */
+  const restOf = new Map<number, PieceFlags>();
+  const areas = found.filter((f) => !f.flags.clump && !f.flags.cut && !f.flags.weak && !f.flags.part).map((f) => polyArea(f.outlineMm));
+  const usual = areas.sort((a, b) => a - b)[areas.length >> 1];
+  for (const [i, known] of spots) {
+    // (About a piece big, and in the place of a known one: it is that piece.)
+    if (matched.has(i)) continue;
+    const f = found[i]!;
+    const here = groups.filter((g) => !(g.whole && taken.has(g.p.id)) && mayMeet(g.p, f) && outlineOverlap(g.spot, f.outlineMm) >= GROUP_COVERED);
+    // (Only a part of a group's spot in the photo: what lies there is a part of it, also when something else there was seen as it already.)
+    if (here.some((g) => !g.whole)) {
+      for (const g of here) if (!taken.has(g.p.id)) stillThere(g.p);
+      continue;
+    }
+    const n = piecesIn(f.flags);
+    const one = usual ?? polyArea(f.outlineMm) / n;
+    // What of it the known pieces leave: room for others, and of its area.
+    const room = known.length ? roomLeft(f.outlineMm, known.map(absoluteOutline), GROUP_REST.wide * Math.sqrt(one)) : 0;
+    const area = polyArea(f.outlineMm) - known.reduce((sum, p) => sum + Math.max(polyArea(p.outlineMm), isWrong(p.flags) ? one : 0), 0);
+    const more = room >= GROUP_REST.room * one && area >= GROUP_REST.area * one;
+    const rest = !known.length ? n : more ? Math.max(1, Math.min(n - known.length, Math.round(room / (GROUP_REST.filled * one)))) : 0;
+    if (!rest) continue;
+    const flags: PieceFlags = rest === n ? { ...f.flags } : { ...f.flags, touching: rest };
+    const g = here[0];
+    if (g) {
+      taken.add(g.p.id);
+      ungrouped += stoodFor(g.p) - rest;
+      // (In a list from before M10 part 5 it may have one of its pieces' printed picture.)
+      const next: PieceRow = { ...g.p, ...asSeen(f), flags, status: 'table', seen: g.p.seen + 1, patch: null };
+      takeThumb(f, next);
+      updates.push(next);
+    } else if (isFragment(f)) skipped++;
+    else restOf.set(i, flags);
+  }
+  // Groups whose spot is empty now, or has something else on it: spread apart (all of this photo's pieces have a row), or taken away. Where no
+  // photo tells what is empty (printed markers), it is when nothing was found there, as for a single piece (below).
+  for (const g of groups) {
+    if (taken.has(g.p.id)) continue;
+    const empty = ctx.gone ? gone.has(g.p.id) : g.whole && !mayBeMissed(g.p);
+    if (!empty && !(g.whole && found.some((f) => mayMeet(g.p, f) && outlineOverlap(g.spot, f.outlineMm) >= GROUP_COVERED))) continue;
+    taken.add(g.p.id);
+    removed.push(g.p.id);
+    ungrouped += stoodFor(g.p);
   }
   // Unsure: a sighting that may be one of these known pieces, but not clearly one of them.
   const pendingOf = new Map<number, string[]>();
@@ -637,6 +864,7 @@ export function planMerge(
       );
     newOnes.push(i);
   }
+  newOnes.push(...restOf.keys());
 
   // Pending rows seen again in this photo: settled when the evidence is clear now.
   const merged: MergePlan['merged'] = [];
@@ -688,17 +916,16 @@ export function planMerge(
       sizeMm: u.sizeMm,
       colour: u.colour,
       flags: u.flags,
-      bestPxPerMm: Math.max(u.bestPxPerMm, c.bestPxPerMm),
+      bestPxPerMm: u.bestPxPerMm,
       thumbBlobId: u.thumbBlobId ?? c.thumbBlobId,
       patch: u.patch ?? c.patch,
       seen: c.seen + u.seen,
     };
   }
   for (const p of left) {
-    if (taken.has(p.id)) continue;
-    // Only a clear piece in a photo at least about as sharp as its best one: a pale piece, or a
-    // blurrier photo, may simply have missed it (it then stays on the table).
-    if (p.flags.weak || p.flags.clump || ctx.pxPerMm < MISSING_MIN_SHARPNESS * p.bestPxPerMm) continue;
+    if (taken.has(p.id) || p.flags.clump) continue;
+    // Its spot is seen empty (M10 part 5), or nothing was found there.
+    if (mayBeMissed(p) && !gone.has(p.id)) continue;
     missing++;
     updates.push({ ...p, status: 'missing', updatedAt: ctx.now });
   }
@@ -709,28 +936,22 @@ export function planMerge(
     const id = ctx.newId();
     const maybe = pendingOf.get(i) ?? null;
     if (maybe) pending++;
-    const thumbBlobId = f.thumb ? ctx.thumbId(id) : null;
-    if (f.thumb && thumbBlobId) thumbs.push({ id: thumbBlobId, blob: f.thumb });
-    added.push({
+    const row: PieceRow = {
       id,
       projectId: ctx.projectId,
       createdAt: ctx.now,
-      updatedAt: ctx.now,
+      ...asSeen(f),
+      ...(restOf.has(i) ? { flags: restOf.get(i)! } : {}),
       status: maybe ? 'pending' : 'table',
       ...(maybe ? { maybe } : {}),
-      table: { x: f.centreMm[0], y: f.centreMm[1], angleDeg: f.angleDeg, lastSeen: ctx.now, snapId: ctx.snapId },
-      outlineMm: relativeOutline(f.outlineMm, f.centreMm),
-      areaMm2: f.areaMm2,
-      sizeMm: f.sizeMm,
-      colour: { meanLab: f.meanLab, hueHist: f.hueHist },
-      thumbBlobId,
+      thumbBlobId: null,
       seen: 1,
-      bestPxPerMm: ctx.pxPerMm,
-      flags: { ...f.flags },
       patch: takePatch(f, id, null) ?? null,
-    });
+    };
+    takeThumb(f, row);
+    added.push(row);
   }
-  return { updates, added, thumbs, patches, skipped, moved, back, missing, pending, merged, removed };
+  return { updates, added, thumbs, patches, skipped, moved, back, missing, pending, merged, removed, ungrouped };
 }
 
 /**

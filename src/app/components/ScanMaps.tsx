@@ -101,7 +101,7 @@ export type OutlineFlag = 'ok' | 'clump' | 'weak' | 'assembled' | 'object' | 'fi
 
 /** The flags a person can act on in the photo viewer: a tap on one zooms to it and offers "Retake" or "It's fine". */
 const ACTIONABLE: Partial<Record<OutlineFlag, string>> = {
-  weak: 'A faint outline: check the piece is outlined whole.',
+  weak: 'This outline may miss a part of the piece. Another photo with the phone a little to one side often fixes it.',
   clump: 'Pieces touching: spread them apart and take the photo again.',
 };
 
@@ -152,7 +152,7 @@ function LegendEntry({ flag, children }: { flag: OutlineFlag; children: string }
 
 const LEGEND: Array<[OutlineFlag, string]> = [
   ['ok', 'Fine'],
-  ['weak', 'Faint'],
+  ['weak', 'Check'],
   ['clump', 'Touching'],
   ['object', 'Not a piece'],
   ['assembled', 'Joined pieces'],
@@ -165,7 +165,7 @@ const LEGEND: Array<[OutlineFlag, string]> = [
  * it, full screen and zoomable like the Picture tab's map (screens/puzzle/PictureMap.tsx): pinch, double-tap
  * (again at the closest zoom: back to the whole photo), and drag once zoomed in (the SVG's viewBox, written
  * straight to the element during a gesture, so the lines stay thin at any zoom). A legend row says
- * what the outlines on this photo mean, and "Done" closes it. A tap on a flagged outline (faint, touching)
+ * what the outlines on this photo mean, and "Done" closes it. A tap on a flagged outline (may miss a part, touching)
  * zooms to it and offers "Retake" (back to the camera) or "It's fine" (closes the offer; nothing is changed:
  * there is no "mark as fine" in the catalog yet).
  */
@@ -216,7 +216,7 @@ export function PhotoResult({
     return () => removeEventListener('keydown', onKey);
   }, [legendOpen, onClose]);
 
-  // M9 part 3, the outline language: dashed amber with a badge = have a look ("?" faint outline, arrows apart =
+  // M9 part 3, the outline language: dashed amber with a badge = have a look ("?" may miss a part, arrows apart =
   // touching pieces); a cross at the centre = not a piece (CSS .res-* in "M9 part 3: outline language").
   // One badge per dashed outline, but not on top of another badge (the dashes still say "have a look").
   const kept: Array<{ x: number; y: number }> = [];
@@ -493,7 +493,7 @@ export function PhotoResult({
                       zoomTo(f.i);
                     }}
                   >
-                    {`Look closer at outline ${n + 1} of ${flagged.length}: ${outlines[f.i]!.flag === 'clump' ? 'pieces touching' : 'faint outline'}`}
+                    {`Look closer at outline ${n + 1} of ${flagged.length}: ${outlines[f.i]!.flag === 'clump' ? 'pieces touching' : 'may miss a part of the piece'}`}
                   </button>
                 ))}
               </div>

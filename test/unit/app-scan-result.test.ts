@@ -48,7 +48,7 @@ describe('pieces found or read', () => {
     expect(texts(x)).toEqual([
       '11 ready',
       '2 spots where pieces touch (dashed, arrows apart): spread them apart and take another.',
-      '9 faint outlines (dashed, “?”): check they are outlined right.',
+      '9 outlines may miss a part of the piece (dashed, “?”): another photo with the phone a little to one side often fixes them.',
     ]);
     expect(x.items.map((i) => i.tone)).toEqual(['good', 'warn', 'warn']);
   });
@@ -62,7 +62,7 @@ describe('pieces found or read', () => {
     expect(texts(x)).toEqual([
       'Coin found ✓ Sizes are now measured.',
       '1 spot where pieces touch (dashed, arrows apart): spread them apart and take another.',
-      '1 faint outline (dashed, “?”): check it is outlined right.',
+      '1 outline may miss a part of the piece (dashed, “?”): another photo with the phone a little to one side often fixes it.',
       '1 piece only partly outlined: its shape is not used. A close-up helps.',
       'Quick scan done. Close-ups (2×) read the shapes better, if you want them.',
     ]);
@@ -92,6 +92,7 @@ describe('pieces found or read', () => {
       }),
     );
     expect(x).toMatchObject({ kind: 'closeup', title: 'Close-up read: 14 pieces', sub: '2 new, 12 seen before' });
+    expect(r.piecesResult(counts({ kind: 'detail', count: 14, about: true })).title).toBe('Close-up read: about 14 pieces');
     expect(texts(x)).toEqual([
       '14 ready',
       '1 piece set aside in an earlier lot is back: recognised, not counted again.',

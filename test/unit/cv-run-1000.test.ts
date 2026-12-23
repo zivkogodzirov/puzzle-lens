@@ -101,6 +101,7 @@ describe.skipIf(!RUN)('the 1000-piece run, end to end', () => {
             newId: () => `n${nid++}`,
             thumbId: (id) => id,
             view,
+            gone: r.gone,
           });
           ms += performance.now() - t0;
           // Which truth piece each sighting was: rows created or updated by it.

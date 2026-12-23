@@ -7,6 +7,7 @@
  */
 import { useEffect, useState } from 'preact/hooks';
 import { getBlob, LAST_SETUP_STEP } from '../../../project/store';
+import { isWrong } from '../../../project/pieceFlags';
 import type { PieceRow, Project } from '../../../project/types';
 import { readShape, READ_OK, type PieceKind } from '../../../cv/shapeRead';
 import { logWarn } from '../../../log/logger';
@@ -81,7 +82,7 @@ export type ShapeGroup = PieceKind | 'unsure';
 
 /** A catalogued piece's group from its outline: corner, edge, interior, or not sure (touching, cut, or a read not trusted). */
 export function pieceGroup(p: PieceRow, cell: [number, number] | null): ShapeGroup {
-  if (p.flags.clump || p.flags.cut || p.flags.part) return 'unsure';
+  if (p.flags.clump || p.flags.cut || isWrong(p.flags)) return 'unsure';
   const r = readShape(p.outlineMm, cell);
   // M10 split: a piece cut from touching ones has one side along the cut (a straight cut reads as
   // flat), so only "interior" (no flat side at all) is trusted from its outline.

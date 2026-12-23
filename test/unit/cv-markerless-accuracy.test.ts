@@ -152,6 +152,7 @@ describe.skipIf(!RUN)('marker-free scanning accuracy', () => {
               newId: () => `n${nid++}`,
               thumbId: (id) => id,
               view,
+              gone: r.gone,
             });
             movedFalse += plan.moved;
             const upd = new Map(plan.updates.map((u) => [u.id, u]));

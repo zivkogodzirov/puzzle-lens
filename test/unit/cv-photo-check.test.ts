@@ -77,6 +77,27 @@ describe('photo quality gate', () => {
     expect(r.edgeWidthPx).toBeNull();
   });
 
+  it('the same sharpness for a photo taken upright and one taken sideways', () => {
+    // A softly speckled 16:9 picture and the same one turned. Until M10 part 5 the upright one was shrunk less (by its short side) and
+    // read far less sharp: the marker-free scan then refused it as "Blurred" after a photo taken sideways.
+    const [W, H] = [4032, 2268];
+    const noise: PixelBuffer = { data: new Uint8Array(W * H), width: W, height: H, stride: W };
+    let v = 7;
+    for (let i = 0; i < W * H; i++) {
+      v = (Math.imul(v, 1103515245) + 12345) >>> 0;
+      noise.data[i] = 90 + ((v >>> 16) % 120);
+    }
+    const flat = gaussianBlur(cv, noise, 1, 1);
+    const upright: PixelBuffer = { data: new Uint8Array(W * H), width: H, height: W, stride: H };
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) upright.data[x * H + (H - 1 - y)] = flat.data[y * W + x]!;
+    const sharpness = (img: PixelBuffer) => checker.check(img, { map: null, zoom: 1, kind: 'overview' }).quality.sharpness;
+    const [a, b] = [sharpness(flat), sharpness(upright)];
+    expect(b / a).toBeGreaterThan(0.97);
+    expect(b / a).toBeLessThan(1.03);
+    // And a blurred one still reads far less sharp.
+    expect(sharpness(gaussianBlur(cv, upright, 1, 3)) / a).toBeLessThan(0.2);
+  });
+
   it('counts blown-out pixels', () => {
     const img: PixelBuffer = { data: new Uint8Array(400 * 400).fill(120), width: 400, height: 400, stride: 400 };
     for (let y = 0; y < 100; y++) img.data.fill(255, y * 400, y * 400 + 400);

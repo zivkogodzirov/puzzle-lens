@@ -107,7 +107,7 @@ export interface PiecesSeed {
   pieces?: string[];
   /** Pieces a rescan saw where no known piece was (status 'pending'), each maybe one of `maybe`. */
   pending?: Array<{ id: string; like: string; maybe: string[] }>;
-  /** Pieces with a faint outline (flags.weak). */
+  /** Pieces whose outline may miss a part (flags.weak). */
   weak?: string[];
   /** Pieces touching another piece (flags.clump). */
   clump?: string[];

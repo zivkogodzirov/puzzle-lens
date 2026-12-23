@@ -8,7 +8,7 @@
  * screen's edge points to them when they are out of view.
  *
  * M9 part 3: the outline language (src/app/overlay.ts): solid = fine, dashed with a badge = have a look
- * ("?" faint outline, arrows apart = touching, "moved?"); one column·row pill per sure spot, placed so
+ * ("?" may miss a part, arrows apart = touching, "moved?"); one column·row pill per sure spot, placed so
  * labels never overlap (tapped piece first, then the pieces to find, then sure spots), a dot for an unsure
  * spot; a square of 4 as one quad with one label. "?" opens the legend; "Pieces in view" lists the outlined
  * pieces as buttons (the same as tapping one on the picture).
@@ -444,7 +444,7 @@ export function LiveTable({
         // On a dark halo (M9 part 1: pale lines vanish on a cream table).
         ctx.globalAlpha = alpha;
         strokeHalo(ctx, width);
-        // Have a look (gone from its spot, a faint outline, touching pieces): dashed and hollow, with a badge.
+        // Have a look (gone from its spot, may miss a part, touching pieces): dashed and hollow, with a badge.
         const dashed = mark !== 'ok';
         if (!dashed && !weakFix) {
           ctx.fillStyle = c;
@@ -617,7 +617,9 @@ export function LiveTable({
     const box = (ev.currentTarget as HTMLElement).getBoundingClientRect();
     const p: Vec2 = [ev.clientX - box.left, ev.clientY - box.top];
     const list = drawn.current;
-    let hit = list.find((d) => inside(p, d.poly))?.id ?? null;
+    const on = list.filter((d) => inside(p, d.poly));
+    // An outline of touching pieces also goes round those in it with a row of their own: these come first.
+    let hit = (on.find((d) => !byId.get(d.id)?.flags.clump) ?? on[0])?.id ?? null;
     if (!hit) {
       let best = 36;
       for (const d of list) {

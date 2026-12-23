@@ -8,6 +8,7 @@
 import Dexie from 'dexie';
 import { db } from '../db/db';
 import type { MergePlan } from '../project/catalog';
+import { blobPrefix } from '../project/store';
 import type { PieceRow } from '../project/types';
 
 /** Finished write transactions that changed piece rows, since the app started. */
@@ -60,6 +61,27 @@ export function rowsAfterMerge(rows: PieceRow[], plan: Pick<MergePlan, 'updates'
   for (const id of plan.removed) byId.delete(id);
   // IndexedDB orders the rows of one puzzle by id, comparing UTF-16 code units, as `<` does.
   return [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/**
+ * The pictures of `rows` that no row has any more after `plan`: of touching pieces told apart, or of a sighting merged into the piece it is.
+ * Only this puzzle's own: one that was imported as a copy still names the original's picture where its backup had none.
+ */
+export function droppedPictures(rows: PieceRow[], plan: Pick<MergePlan, 'updates' | 'added' | 'removed'>): string[] {
+  const pictures = (list: PieceRow[]) => list.flatMap((p) => [p.thumbBlobId, p.patch?.blobId]).filter((id): id is string => Boolean(id));
+  const kept = new Set(pictures(rowsAfterMerge(rows, plan)));
+  return pictures(rows).filter((id) => !kept.has(id) && id.startsWith(blobPrefix(rows[0]!.projectId)));
+}
+
+/** Writes what `plan` makes of `list`: its rows, and away with the ones it removed. Called inside a transaction that writes blobs and pieces. */
+export async function writeMerge(list: PieceList, plan: Pick<MergePlan, 'updates' | 'added' | 'removed'>): Promise<void> {
+  const d = db();
+  // Asked first; until the transaction is done nothing else can write rows. When something did since the list was read, all pictures stay:
+  // a scan put in the bin meanwhile still needs its own.
+  const current = stillCurrent(list);
+  await d.pieces.bulkPut([...plan.updates, ...plan.added]);
+  if (plan.removed.length) await d.pieces.bulkDelete(plan.removed);
+  if (current) await d.blobs.bulkDelete(droppedPictures(list.rows, plan));
 }
 
 /**

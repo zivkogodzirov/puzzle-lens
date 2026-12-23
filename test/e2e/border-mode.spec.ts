@@ -65,7 +65,7 @@ test('Border mode groups pieces by shape and counts them against the grid', asyn
   await expect(page.getByTestId('group-all')).toContainText('6');
   await expect(page.getByTestId('group-border')).toContainText('3');
   await expect(page.getByTestId('group-interior')).toContainText('2');
-  // M9 part 4: "Check" (not sure, to check, faint) took the place of "Not sure".
+  // M9 part 4: "Check" (not sure, to check, outline with a "?") took the place of "Not sure".
   await expect(page.getByTestId('group-check')).toContainText('1');
   await page.getByTestId('group-border').click();
   await expect(page.getByTestId('border-counts')).toContainText('Corners 1 of 4');

@@ -51,14 +51,15 @@ function box(): string {
 }
 
 /** Seeds the puzzle (`withPieces` false: set up, but nothing scanned yet; `setup` false: stopped at step 3). */
-async function seed(page: Page, opts: { withPieces?: boolean; setup?: boolean; touching?: boolean } = {}): Promise<void> {
+async function seed(page: Page, opts: { withPieces?: boolean; setup?: boolean; touching?: boolean; around?: boolean } = {}): Promise<void> {
   const withPieces = opts.withPieces ?? true;
   const setup = opts.setup ?? true;
   const touching = opts.touching ?? false;
+  const around = opts.around ?? false;
   await page.goto('./#/');
   await expect(page.locator('#app > .app.route-home')).toBeAttached();
   const ok = await page.evaluate(
-    async ([pid, ps, jpg, boxJpg, withPieces, setup, touching]) => {
+    async ([pid, ps, jpg, boxJpg, withPieces, setup, touching, around]) => {
       const bytes = (b64: string) => Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
       const req = indexedDB.open('puzzle-lens');
       const dbh = await new Promise<IDBDatabase>((res) => (req.onsuccess = () => res(req.result)));
@@ -133,6 +134,11 @@ async function seed(page: Page, opts: { withPieces?: boolean; setup?: boolean; t
         for (const p of ps) tx.objectStore('pieces').put(row(p.id, p.x, p.y, {}));
         // M10 fix: an outline of about 3 touching pieces (the scan's estimate by its size).
         if (touching) tx.objectStore('pieces').put(row('c1', 260, 170, { flags: { clump: true, touching: 3 } }));
+        // Touching pieces seen where p4 is, which has a row of its own (M10 part 5): their outline goes round it, and their row comes after it.
+        if (around)
+          tx.objectStore('pieces').put(
+            row('z1', 150, 140, { outlineMm: [-24, -20, 24, -20, 24, 20, -24, 20], areaMm2: 1920, flags: { clump: true, touching: 4 } }),
+          );
         // One piece already in the puzzle.
         tx.objectStore('pieces').put(row('in1', 0, 0, { status: 'placed', placedAt: { col: 3, row: 0, rot: 0, at: 1, from: 'table' } }));
         const byPiece: Record<string, unknown> = {};
@@ -158,7 +164,7 @@ async function seed(page: Page, opts: { withPieces?: boolean; setup?: boolean; t
       dbh.close();
       return 'ok';
     },
-    [PID, PIECES, photo(), box(), withPieces, setup, touching] as const,
+    [PID, PIECES, photo(), box(), withPieces, setup, touching, around] as const,
   );
   expect(ok).toBe('ok');
 }
@@ -281,6 +287,26 @@ test('touching pieces count as the pieces they hold, the same way on the Table a
   await openTab(page, 'pieces');
   // 8 rows read (one in the puzzle): about 10 pieces.
   await expect(page.getByTestId('puzzle-pieces')).toContainText('about 10 pieces read: about 9 on the table, 1 in the puzzle');
+});
+
+test('a tap on a piece with an outline of touching pieces round it opens that piece’s card, a tap beside it the touching ones’ (M10 part 5)', async ({
+  page,
+}) => {
+  await seed(page, { around: true });
+  await openTable(page);
+  await page.getByTestId('overlay-tip-ok').click();
+  const svg = page.getByTestId('table-photo-svg');
+  await expect(svg.locator('.lit-outline')).toHaveCount(7);
+  await svg.locator('.lit-outline[data-id="p4"]').click();
+  await expect(page.getByTestId('spot')).toBeVisible();
+  await expect(page.getByTestId('spot')).toContainText(/Column 4/);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('spot')).toHaveCount(0);
+  // Near its corner: 6 % in from the left and the top.
+  const b = (await svg.locator('.lit-outline[data-id="z1"]').boundingBox())!;
+  await page.mouse.click(b.x + b.width * 0.06, b.y + b.height * 0.06);
+  await expect(page.getByTestId('spot')).toBeVisible();
+  await expect(page.getByTestId('spot')).not.toContainText(/Column 4/);
 });
 
 test('the Next step chip above the tab bar opens the joins’ What next card in a sheet; They fit, with Undo above the chip', async ({ page }) => {

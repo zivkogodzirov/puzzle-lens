@@ -283,6 +283,8 @@ for (const size of [
     await page.getByTestId('g-bottom-tabs').click();
     expect(await smallTargets(page)).toEqual([]);
     expect(await sideways()).toBeLessThanOrEqual(0);
+    // Scrolled there first: about once in 200 times the click came while the page was still moving, and went beside the button.
+    await page.getByTestId('g-open-sheet').scrollIntoViewIfNeeded();
     await page.getByTestId('g-open-sheet').click();
     await expect(page.getByTestId('g-sheet')).toBeVisible();
     expect(await smallTargets(page, '[data-testid=g-sheet]')).toEqual([]);

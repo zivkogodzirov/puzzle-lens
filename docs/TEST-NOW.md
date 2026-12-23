@@ -1,10 +1,20 @@
-# M10, part 4: a second look by the edges (and M10 parts 1–3, M9 parts 1–6, M8 parts 1, 3 and 4, M7, M6, M5, still to check)
+# M10, part 5: fewer yellow "?" marks (and M10 parts 1–4, M9 parts 1–6, M8 parts 1, 3 and 4, M7, M6, M5, still to check)
+
+**New in M10 part 5:** a yellow **"?"** now means that something is really wrong. Until now the app put one on every pale piece, just for its colour, even when its outline was perfect. At the same time outlines that did miss a knob or a corner often had none. Now the app looks at what lies around each outline, and gives a "?" only where a part of the piece sticks out of it, or where the line runs out over the table. I checked every outline on your 11 skyline photos by eye (about 1,300 pieces), read on the Mac with the same browser engine as your iPhone's: **650 → 115 marks, and 111 of these 115 outlines really are wrong.** So about 1 piece in 11 has a "?" now, not every second one. The app finds exactly the same pieces as before, with the same outlines.
+
+**A piece you take away is noticed now, whatever its colour.** Before, the app never said that a pale piece was gone, because it might just have missed it, and it noticed a darker one only in a photo about as sharp as the best one before. Now it looks whether the spot is really empty. It also no longer calls pinkish pieces "gone" that still lie there, and no longer lists the same piece twice after a second photo (on 41 pairs of your photos: 59 → 0 of each).
+
+**Fixed: sharp photos refused as "Blurred".** If you chose photos with the **Photos** button, a wide one first and then a tall one of the same table, the app often refused the tall one as "Blurred photo" and added nothing, although it was sharp (my mistake: it compared the two at different sizes). The app's own camera very likely always takes tall photos, so there it shouldn't have happened. Of the 58 ways to follow one of your photos with another one of the same table, it refused 18. Now it refuses 5, and in 3 of these the second photo really is a little blurred.
+
+**Fixed: pieces that touched once stayed "touching" for good.** The app asks you to spread touching pieces apart (two arrows) and take another photo. But then the old group stayed on your list beside its own pieces, so the count was too high. Now each piece gets its own place on the list as soon as a photo shows it on its own, and the group goes when none of its pieces is left in it. It works the other way round, too: when you push neighbours together that the app already knows, they stay on the list instead of being called gone. (One that you push over from further away isn't recognised among the others yet: the card says "1 new" and "1 no longer where it was".) And a big single piece that one photo took for "touching" is put right by the next photo.
+
+**Good to know:** pieces from your older photos keep their old "?" until a new photo shows them. On a rough or patterned table, at the photo's edge, and for a piece lying on or against something else, a "?" still only means that the piece is pale. And about 1 in 6 of the wrong outlines still has no "?".
 
 **New in M10 part 4:** a **second look by the edges**, from your idea to skip the table because it is one colour. The app joins up everything smooth that belongs to your table, however your lamp lights it. What is left with an edge all round it, about as big as a piece, is a piece. It finds the **pinkish-white pieces** that have almost the table's colour, the pieces **inside the lamp's shiny spot** and those **in a shadow**, it reads a photo of **nothing but sky pieces** at the right size, and it leaves out most of the print on the puzzle box. I counted every piece on all 11 of your skyline photos by hand (1,316 pieces): outlined one by one **1,145 → 1,294**, missed **150 → 6**, false outlines on the table 3 → 0. Your 11 older counted photos lost nothing. A photo of the skyline pieces takes half a second to a second longer to read (measured on the Mac); photos of *The Kiss* pieces take as long as before.
 
 **Two things I got wrong before:** part 3 did not fix the shiny spot on all your photos, as I had said. On three of them (IMG_9378, 9379 and 9381) it still hid 8 to 14 pieces, and the 4 white pieces at its edge on IMG_9375 were still missed. This part finds them. I had also marked 8 wrong points when I counted your older photos (two on one piece, or on bare table); they are corrected.
 
-**M10 has very likely not reached your iPhone until now (my mistake):** since M10 part 1 one small file was missing on the website. An iPhone that already had the app could then not install a new version: it stayed on **M9 part 6** and said nothing. So the missed pieces you saw came from that older version, and all M10 steps below are new for you. If you can read this, your iPhone has the new version.
+**All of M10 is new for you:** parts 1 to 4 reached your iPhone together on 22 December. Before that it was stuck on M9 part 6 (my mistake: one small file was missing on the website). So all M10 steps below still need your check.
 
 **New in M10 part 3:** the first step for pieces lying **in or at the edge of your lamp's shiny spot**. On your cream table the shine looks, pixel by pixel, exactly like a white piece (a little brighter, almost colourless), so the app used to read the whole spot as faint print and lump the pieces in it into one big "object". Now a bright area much bigger than a piece, with soft edges and open table around it, is shine and counts as table. Hand-counted: IMG_9375 105 → 108, IMG_9377 104 → 107 (the 2 dark pieces in the spot), IMG_9383 100 → 101.
 
@@ -41,6 +51,18 @@ These steps are for version **{version}** (Settings shows the version).
 ## Get ready
 1. If a banner says a new version is ready, tap **Reload** first, then open this 🧪 Test tab again.
 2. Lay your leftover pieces on the table, then open *The Kiss* → **Scan pieces** → take an **overview photo** (the live view compares the camera with your newest scan photo, so the pieces must still lie where they were photographed). The pieces under **Pieces** should show their spots among your holes, as in M4.
+
+## M10 part 5: fewer "?" marks
+You can use the same pieces for the steps after these. **Tap "Whole table" above the big button before every photo here:** after the first photo the app changes to Close-ups by itself.
+1. Spread about 50 pieces of the skyline puzzle on your cream table, a little apart, **with plenty of white and pinkish sky pieces**. Tap the **camera button**, then **Whole table**. Take one photo from straight above.
+2. Read the card. It may say **"N outlines may miss a part of the piece"**. Is N small now, around 4 or 5 of 50 pieces?
+3. Tap **See photo** and zoom in on each dashed outline with a yellow **"?"**. Is something really wrong there: a knob, a corner or a half outside the line, or something else inside it?
+4. Zoom in on about 10 pale pieces with a **solid** line. Does the line go all the way round each piece?
+5. Tap **Done**, then **Take another**, then **Whole table**. Leave the pieces where they are. Hold the phone a hand's width further to one side, so that the lamp shines on the pieces from another direction, and take a second photo. Open the **Table** tab. Are there fewer "?" than before? (A piece needs a good outline in only one of the photos. On your photos one more photo fixed about half of them, and two or three more about 3 of 4.)
+6. If the card says that pieces **touch** (dashed outline with two arrows): note the number of pieces at the top of the **Table** tab. Spread the touching pieces apart, tap the **camera button**, then **Whole table**, and take another photo. Has each of them its own outline on the **Table** tab now, without the arrows, and is the number at the top still about the same?
+7. Take away **2 pale pieces and 1 dark one** that had a solid line, and leave the rest where it is. Tap the **camera button**, then **Whole table**, and take one more photo. Does the card say **"3 pieces are no longer where they were"**?
+8. Send me a screenshot of any "?" on a perfect outline, and of any solid line that misses a part of its piece.
+9. If you like, check the "Blurred" fix in a puzzle with nothing scanned yet: tap the **camera button**, **Whole table**, then the **Photos** button at the bottom right, and choose a **wide** photo of a table with pieces. Then **Take another**, **Whole table** and **Photos** again, and choose a **tall** photo on which the pieces lie exactly the same way (for example the wide and then a tall skyline photo of the loose heap with the gold coin in it). The second one must not say **"Blurred photo"**. ("Couldn't match this photo" is right when the pieces were moved between the two photos. If they weren't, tell me which two photos.)
 
 ## M10 parts 2, 3 and 4: pale pieces, the shiny spot, shadows, the box
 These steps replace the ones for parts 2 and 3.
@@ -99,7 +121,7 @@ These steps replace the ones for parts 2 and 3.
 ### After a photo
 1. Take a photo with the big button: a **white flash**, a **click** (silent switch off) and a light **tap** you feel.
 2. While it reads, the picture freezes and darkens with **Reading photo · Finding pieces · Saving**.
-3. A **card** slides up: "Found N pieces", how many are new, how many are ready, and anything to check (touching or faint pieces). Nothing is hidden behind the camera's buttons.
+3. A **card** slides up: "Found N pieces", how many are new, how many are ready, and anything to check (touching pieces, or outlines that may miss a part). Nothing is hidden behind the camera's buttons.
 4. **See photo**: pinch, double-tap and drag the photo. Tap a dashed outline: it zooms in and offers **Retake / It's fine**. **Done** brings the card back.
 5. **Take another**: the card goes in one tap and the big button is free again. While the card is open, no photo takes itself.
 6. **See where they go**: the puzzle's Table tab opens.
@@ -156,7 +178,7 @@ These steps replace the ones for parts 2 and 3.
 ### Outlines on photos and in the live view
 1. Open **Live view** and point the phone at your pieces. Pieces with a known spot have a small dark label like **17·9**; no two labels sit on top of each other.
 2. The first time, a note says what "17·9" means. Tap **Got it**; it doesn't come back.
-3. **Dashed** outlines always have a small yellow badge: **?** = check the piece is whole (a faint or part outline); **arrows apart** = these pieces touch, spread them apart; **moved?** = it isn't where it was.
+3. **Dashed** outlines always have a small yellow badge: **?** = the outline may miss a part of the piece (another photo often fixes it); **arrows apart** = these pieces touch, spread them apart; **moved?** = it isn't where it was.
 4. Tap the **?** button at the top: a card explains the colours and badges.
 5. Tap **Pieces in view**: a list of the outlined pieces; tap one and its box opens with **It fits** / **Not there**.
 6. **Joins** → "What next" → **Point them out** on a square of 4: the four pieces are one green shape with one label.
@@ -357,6 +379,7 @@ In the M8 part 3 follow-up I said a darker cloth might help pale pieces. I never
 - Your answers are kept with the puzzle, and in backups.
 
 ## Please tell me
+- M10 part 5: is every "?" on an outline that really is wrong? Did a second photo take about half of them away? Were the pieces you took away noticed, the pale ones too?
 - M9 part 6: do the cut-out tiles look right and line up? Does the app follow your Text Size (in the Home Screen app too)? Is "How it works" clear?
 - M9 part 5: does the new camera feel like the iPhone Camera app? Did the ring and the photo taking itself feel right? Did you hear the click and feel the tap? Is the results card clear?
 - M9 part 4: do the four tabs (Table, Picture, Pieces, More) make sense? Is anything you used before hard to find now? Does the zoomable box picture on Picture work well with your thumb?

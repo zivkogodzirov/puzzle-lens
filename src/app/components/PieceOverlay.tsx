@@ -9,7 +9,7 @@ import { OV } from '../tokens';
 /**
  * Outlines of catalogued pieces drawn over the live video (PLAN §5 "Overlay state colours"), in the outline
  * language (M9 part 3, src/app/overlay.ts): a pale solid line = found, fine; amber dashed with a badge = have
- * a look: "?" a pale piece with a faint or part outline (check it), arrows apart = probably touching pieces
+ * a look: "?" the outline may miss a part of the piece, arrows apart = probably touching pieces
  * (spread them apart). Outlines are stored in table mm, so they stay on their pieces while the phone moves
  * (each frame's own table position maps them into the picture). Each outline sits on a dark halo, so it
  * shows on a cream table too (M9 part 1).
