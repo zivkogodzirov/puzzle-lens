@@ -6,9 +6,30 @@ The steps for the newest part are also inside the app: tap the round **🧪** bu
 
 1. On Wi-Fi, open the app and leave it open for about 15 seconds. When the banner **"A new version of Puzzle Lens is ready"** shows, tap **Reload**.
 2. No banner? Close the app completely (swipe it up and away), open it again and wait again.
-3. Tap **🧪**: the page must start with **"M10, part 7"**. If it doesn't, send me a screenshot of **Settings** (the version is there).
+3. Tap **🧪**: the page must start with **"M10, part 8"**. If it doesn't, send me a screenshot of **Settings** (the version is there).
 
 (Parts 1 to 4 reached your iPhone together on 2026-12-22: until then one small file was missing on the website, my mistake.)
+
+## Part 8: a piece with a "?" gets its full outline
+
+**New:** when an outline misses a knob, a corner or a strip of its piece, the app now draws it again, at once and from the same photo. Until now such a piece only got a yellow "?" and stayed wrong until you took another photo.
+
+**Why:** on your skyline photos about 1 outline in 12 missed a part, mostly where a piece has two prints (a dark building with a strip of sky) or sky in almost the table's colour.
+
+**How:** the 100 or so pieces in the photo that are outlined right show the app what a piece and what the table beside it look like in this light. From that it finds the line that fits best round the doubtful one. The new line is only taken when it reads as a puzzle piece and nothing sticks out of it any more.
+
+**Measured on your photos:** "?" marks 108 → 29 on the 11 skyline photos and 283 → 93 on 28 later ones. No piece lost: 1,307 of 1,316 outlined one by one, as before. Judged strictly by eye, 108 → 43 outlines on the 11 photos are wrong; 21 of those 43 have no "?" (they miss half a knob or a strip in the table's colour).
+
+Tap **Whole table** above the big button before every photo here (after the first photo the app changes to Close-ups by itself).
+
+1. In a puzzle with nothing scanned yet, spread about 50 skyline pieces a little apart. Take many with **two prints**: a building or water with a strip of sky, or a knob in another colour. Take one photo from straight above.
+2. Read the card. It may say "N outlines may miss a part of the piece". Is N about 1 or 2 of 50 now? (Before this part it was about 4 or 5.)
+3. **See photo**: zoom in on about 15 of the pieces with two prints. Does the line go round the whole piece, with every knob?
+4. Look at the outlines that still have a "?". Is something really wrong there?
+5. Leave everything where it is and take a second photo with the phone a hand's width further to one side. Does the card say nothing about new pieces? Are there still as many pieces on the **Table** tab?
+6. Send a screenshot of any solid line that misses a part of its piece, or that runs round a shadow.
+
+**Still to do:** where the edge of a piece can't be seen at all (white sky on the lamp's side), the line can still miss a part.
 
 ## Part 7: the puzzle's box is left out
 

@@ -189,29 +189,68 @@ export interface Outlined {
   single: boolean;
   /** Close to the table's colour. */
   pale: boolean;
+  /** Drawn anew because the check doubted it (redrawOutline.ts): it still counts as an outline that something reaches out from. */
+  redrawn?: boolean;
 }
 
 /**
  * For each outline: true = it misses a part of its piece or takes in something else ("?"); false = it is right; null = can't be told
- * (not single, or it lies on or against something else than table).
+ * (not single, or it lies on or against something else than table). `limit`: how far something may reach out from an outline here.
  */
-export function doubtfulOutlines(m: CheckMaps, all: Outlined[], side: number): Array<boolean | null> {
+export function judgeOutlines(m: CheckMaps, all: Outlined[], side: number): { doubt: Array<boolean | null>; limit: number } {
   const ms = measureOutlines(
     m,
     all.map((p) => p.outline),
     side,
   );
   const usual = ms
-    .filter((v, i) => all[i]!.single && v.beside < CHECK.beside)
-    .map((v) => v.reach)
+    .map((v, i) => ({ v, i }))
+    .filter(({ v, i }) => all[i]!.single && v.beside < CHECK.beside)
+    .map(({ v, i }) => (all[i]!.redrawn ? Infinity : v.reach))
     .sort((x, y) => x - y);
   const half = usual.length > 1 ? usual[(usual.length - 1) >> 1]! : CHECK.alone;
   const limit = Math.min(CHECK.reachMax, Math.max(CHECK.reach, half + CHECK.beyond));
-  return ms.map((v, i) => {
-    if (!all[i]!.single) return null;
-    if (!all[i]!.pale && v.guess >= CHECK.guess) return true;
-    return v.beside >= CHECK.beside ? null : v.reach >= limit;
+  return { doubt: ms.map((v, i) => (all[i]!.single ? judged(v, all[i]!.pale, limit) : null)), limit };
+}
+
+const judged = (v: OutlineMeasure, pale: boolean, limit: number): boolean | null => {
+  if (!pale && v.guess >= CHECK.guess) return true;
+  return v.beside >= CHECK.beside ? null : v.reach >= limit;
+};
+
+/** The same for outline i alone, on the maps round it (speed): `outlines` with those of its neighbours. */
+export function judgeOne(m: CheckMaps, outlines: Vec2[][], i: number, pale: boolean, side: number, limit: number): boolean | null {
+  const box = (o: Vec2[]) => {
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [x, y] of o) {
+      x0 = Math.min(x0, x);
+      x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y);
+      y1 = Math.max(y1, y);
+    }
+    return [x0 / m.k, y0 / m.k, x1 / m.k, y1 / m.k] as const;
+  };
+  const pad = (1.5 * side) / m.k;
+  const [a, b, c, d] = box(outlines[i]!);
+  // (From an even row and column: every second one is without its colour, see `skipped`.)
+  const x0 = Math.max(0, Math.floor(a - pad)) & ~1;
+  const y0 = Math.max(0, Math.floor(b - pad)) & ~1;
+  const w = Math.min(m.w, Math.ceil(c + pad)) - x0;
+  const h = Math.min(m.h, Math.ceil(d + pad)) - y0;
+  if (w < 3 || h < 3) return null;
+  const part: CheckMaps = { k: m.k, w, h, rgb: new Uint8Array(3 * w * h), bits: new Uint8Array(w * h) };
+  for (let y = 0; y < h; y++) {
+    const p = (y0 + y) * m.w + x0;
+    part.bits.set(m.bits.subarray(p, p + w), y * w);
+    part.rgb.set(m.rgb.subarray(3 * p, 3 * (p + w)), 3 * y * w);
+  }
+  const near = outlines.filter((o, j) => {
+    if (j === i) return true;
+    const [e, f, g, l] = box(o);
+    return e < x0 + w && g > x0 && f < y0 + h && l > y0;
   });
+  const moved = near.map((o) => o.map(([x, y]): Vec2 => [x - x0 * m.k, y - y0 * m.k]));
+  return judged(measureOutlines(part, moved, side)[near.indexOf(outlines[i]!)]!, pale, limit);
 }
 
 /** Which spots of known pieces (their outlines, px of the full maps) are empty table. Not one that is partly out of sight. */
@@ -231,7 +270,7 @@ export function emptySpots(m: CheckMaps, spots: Vec2[][]): boolean[] {
   });
 }
 
-const shrunk = (o: Vec2[], k: number): Vec2[] => o.map(([x, y]) => [(x + 0.5) / k - 0.5, (y + 0.5) / k - 0.5]);
+export const shrunk = (o: Vec2[], k: number): Vec2[] => o.map(([x, y]) => [(x + 0.5) / k - 0.5, (y + 0.5) / k - 0.5]);
 
 /** Points along an outline, every pixel or so. */
 function along(o: Vec2[]): Vec2[] {
@@ -283,7 +322,7 @@ function guessed(m: CheckMaps, o: Vec2[], id: number, own: Int32Array, plain: (x
 }
 
 /** The number + 1 of the outline each pixel lies in (0 = none). */
-function label(outlines: Vec2[][], w: number, h: number): Int32Array {
+export function label(outlines: Vec2[][], w: number, h: number): Int32Array {
   const own = new Int32Array(w * h);
   const mask = new Uint8Array(w * h);
   outlines.forEach((o, i) => {
@@ -361,7 +400,7 @@ function notTable(m: CheckMaps, own: Int32Array, side: number): { not: Uint8Arra
 }
 
 /** The table's colour at a spot, from the table around it: means on a coarse grid, wider where little table is in sight. */
-function tableColour({ w, h, rgb, bits }: CheckMaps, own: Int32Array, side: number): (x: number, y: number, out: number[]) => void {
+export function tableColour({ w, h, rgb, bits }: CheckMaps, own: Int32Array, side: number): (x: number, y: number, out: number[]) => void {
   const S = 8;
   const gw = Math.ceil(w / S);
   const gh = Math.ceil(h / S);
@@ -512,7 +551,7 @@ function spread(own: Int32Array, not: Uint8Array, w: number, h: number, side: nu
 }
 
 /** Distance of each marked pixel to the nearest one that isn't (3 = 1 px; 4 on the diagonal). */
-function distanceIn(mask: Uint8Array, w: number, h: number): Uint16Array {
+export function distanceIn(mask: Uint8Array, w: number, h: number): Uint16Array {
   const d = new Uint16Array(w * h);
   for (let p = 0; p < d.length; p++) d[p] = mask[p] ? 60000 : 0;
   for (let y = 0; y < h; y++)

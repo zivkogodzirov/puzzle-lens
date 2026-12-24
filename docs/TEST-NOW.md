@@ -1,4 +1,8 @@
-# M10, part 7: the puzzle's box is left out (and M10 parts 1–6, M9 parts 1–6, M8 parts 1, 3 and 4, M7, M6, M5, still to check)
+# M10, part 8: a piece with a "?" gets its full outline (and M10 parts 1–7, M9 parts 1–6, M8 parts 1, 3 and 4, M7, M6, M5, still to check)
+
+**New in M10 part 8:** an outline that **misses a part of its piece** is drawn again, at once and from the same photo. Until now such a piece got a yellow "?" and stayed wrong until you took another photo. On your skyline photos about 1 outline in 12 was like that, mostly on pieces with two prints (a building with a strip of sky) or with sky in almost the table's colour. The app now learns from the 100 or so good outlines in the same photo what a piece and the table beside it look like in this light, and finds the line that fits best. **"?" marks on your 11 skyline photos: 108 → 29**, and no piece was lost.
+
+**Not every line is perfect yet.** I looked at your 11 photos by eye again, more strictly than before: 108 → 43 outlines are wrong. 21 of those 43 have no "?": they miss half a knob or a strip in the table's colour, and the app can't see that. A photo takes about 0.4 seconds longer to read (measured on the Mac).
 
 **New in M10 part 7:** the app **leaves out the puzzle's box**. Until now it counted some of the box's print as pieces when the box was in the photo: above all the small puzzle piece printed beside "1000", but also letters, a cloud in the picture and the print on the sides. On your 11 skyline photos 11 of the 13 false pieces were on the box; now **none is**. (The other two are still there: the coin on one photo, and a bright patch of table between two pieces.) A box is now one thing for the app, with its sides and its picture, and **See photo** shows one small ✕ ("Not a piece") on it. (Its picture can still have a green line round it, as before.) So you can leave the box on the table.
 
@@ -64,6 +68,15 @@ These steps are for version **{version}** (Settings shows the version).
 1. If a banner says a new version is ready, tap **Reload** first, then open this 🧪 Test tab again.
 2. Lay your leftover pieces on the table, then open *The Kiss* → **Scan pieces** → take an **overview photo** (the live view compares the camera with your newest scan photo, so the pieces must still lie where they were photographed). The pieces under **Pieces** should show their spots among your holes, as in M4.
 
+## M10 part 8: full outlines
+**Tap "Whole table" above the big button before every photo here:** after the first photo the app changes to Close-ups by itself.
+1. Take a puzzle with nothing scanned yet (or make a new one). Spread about 50 skyline pieces on your cream table, a little apart. Take many with **two prints**: a building or water with a strip of sky, or a knob in another colour.
+2. Tap the **camera button**, then **Whole table**, and take one photo from straight above. Read the card. It may say **"N outlines may miss a part of the piece"**. Is N about 1 or 2 of the 50 pieces now? (Before this part it was about 4 or 5.)
+3. Tap **See photo** and zoom in on about 15 of the pieces with two prints. Does the line go round the **whole piece**, with every knob?
+4. Zoom in on each outline that still has a **"?"**. Is something really wrong there?
+5. Tap **Done**, then **Take another**, then **Whole table**. Leave everything where it is, hold the phone a hand's width further to one side, and take a second photo. Does the card say nothing about new pieces? Is the number of pieces at the top of the **Table** tab still right?
+6. Send me a screenshot of any **solid** line that misses a part of its piece, or that runs round a shadow.
+
 ## M10 part 7: the puzzle's box is left out
 **Tap "Whole table" above the big button before every photo here:** after the first photo the app changes to Close-ups by itself.
 1. Take a puzzle with nothing scanned yet (or make a new one). Spread about 30 pieces on your table, a little apart, and count them. Lay the closed box beside them with the picture up, so that the small printed puzzle piece beside **"1000"** will be in the photo. Lean **2 of the pieces** against the side of the box.
@@ -87,7 +100,7 @@ These steps are for version **{version}** (Settings shows the version).
 ## M10 part 5: fewer "?" marks
 You can use the same pieces for the steps after these. **Tap "Whole table" above the big button before every photo here:** after the first photo the app changes to Close-ups by itself.
 1. Spread about 50 pieces of the skyline puzzle on your cream table, a little apart, **with plenty of white and pinkish sky pieces**. Tap the **camera button**, then **Whole table**. Take one photo from straight above.
-2. Read the card. It may say **"N outlines may miss a part of the piece"**. Is N small now, around 4 or 5 of 50 pieces?
+2. Read the card. It may say **"N outlines may miss a part of the piece"**. Is N small now, around 1 or 2 of 50 pieces? (Before part 8 it was around 4 or 5.)
 3. Tap **See photo** and zoom in on each dashed outline with a yellow **"?"**. Is something really wrong there: a knob, a corner or a half outside the line, or something else inside it?
 4. Zoom in on about 10 pale pieces with a **solid** line. Does the line go all the way round each piece?
 5. Tap **Done**, then **Take another**, then **Whole table**. Leave the pieces where they are. Hold the phone a hand's width further to one side, so that the lamp shines on the pieces from another direction, and take a second photo. Open the **Table** tab. Are there fewer "?" than before? (A piece needs a good outline in only one of the photos. On your photos one more photo fixed about half of them, and two or three more about 3 of 4.)

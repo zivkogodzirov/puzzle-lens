@@ -42,7 +42,8 @@
 import { cvGuard, type Cv } from './loadCv';
 import { withScope, type CvScope } from './scope';
 import { readShape, READ_OK } from './shapeRead';
-import { checkMaps, doubtfulOutlines, emptySpots, type CheckMaps } from './outlineCheck';
+import { checkMaps, emptySpots, judgeOne, judgeOutlines, label, shrunk, tableColour, type CheckMaps, type Outlined } from './outlineCheck';
+import { learnColours, REDRAW, redrawOutline, type DrawMaps } from './redrawOutline';
 import {
   closedAreas,
   markBuilt,
@@ -110,6 +111,11 @@ export interface FoundPiece {
    * can't be told from the table, so the size of a piece is not measured from it (src/cv/splitClumps.ts).
    */
   byEdge?: boolean;
+  /**
+   * The piece as it was found first, when the second look drew its outline anew because it missed a part or took in something else
+   * (redrawOutline.ts). The size of a piece is still measured from that one (splitClumps.ts).
+   */
+  redrawn?: FoundPiece;
 }
 
 /** Glare mask at detection resolution: pixel (x, y) ↔ photo ((x + 0.5)·factor − 0.5, …). */
@@ -154,7 +160,7 @@ export interface OutlineCheck {
    * Which of the photo's outlines are wrong: true, false, or null = can't be told (also for touching pieces, those cut off by the
    * photo's edge, and those judged already: `checked`). `weak` still means a pale piece here. `sidePx`: a piece's side.
    */
-  doubtful(pieces: Array<Pick<FoundPiece, 'outlineImg' | 'flags'>>, sidePx: number): Array<boolean | null>;
+  doubtful(pieces: Array<Pick<FoundPiece, 'outlineImg' | 'flags' | 'redrawn'>>, sidePx: number): Array<boolean | null>;
   /** Which known pieces' spots (flat outlines) are empty table. */
   empty(spots: number[][]): boolean[];
 }
@@ -513,6 +519,8 @@ export const SEG = {
   printFlat: 20,
   printDark: 90,
   printMin: 2,
+  /** An outline drawn anew (redrawOutline.ts) has at least this share of the old one in it: some had taken in a scratch or some shine. */
+  redrawKeep: 0.8,
   /** Fragments closer than this (mm) are joined when the union is at most `fragmentUnion` × the expected area. */
   fragmentGapMm: 3,
   fragmentMax: 0.85,
@@ -2608,8 +2616,74 @@ function secondLook(
     const isPart = (r: FoundRegion) => r.kind === 'object' && shareInside(small(r.outlineImg), w, h, (p) => box[p] === 1) >= SEG.thingArea;
     out.regions = [...left.map((r): FoundRegion => (isPart(r) ? { ...r, part: true } : r)), ...boxes.map((o) => objectAt(o, f, c.geo.imgToTable))];
   }
-  if (withCheck) out.check = outlineCheck(checkMaps({ width: w, height: h, rgb: c.img.rgb, range, table, flow, allowed }, Math.sqrt(piecePx)), f);
+  if (!withCheck) return out;
+  const maps = checkMaps({ width: w, height: h, rgb: c.img.rgb, range, table, flow, allowed }, Math.sqrt(piecePx));
+  out.check = outlineCheck(maps, f);
+  out.pieces = redrawn(cv, c, out.pieces, maps, { flow, allowed }, expAt, piecePx);
   return out;
+}
+
+/**
+ * 6. The outlines that the check doubts, drawn anew (redrawOutline.ts). The new one is taken when it reads as a piece, still has most of the
+ * old one in it, and the check finds nothing wrong with it. Else the old one stays. (The "?" itself is given at the end of the scan, with
+ * the size of a piece settled.)
+ */
+function redrawn(
+  cv: Cv,
+  c: BlobCtx,
+  pieces: FoundPiece[],
+  maps: CheckMaps,
+  { flow, allowed }: Pick<DrawMaps, 'flow' | 'allowed'>,
+  expAt: (x: number, y: number) => number,
+  piecePx: number,
+): FoundPiece[] {
+  const f = c.factor;
+  const side = Math.sqrt(piecePx);
+  const all = pieces.map((p) => toCheck(p, f));
+  const { doubt, limit } = judgeOutlines(maps, all, side);
+  const right = pieces.map((_, i) => i).filter((i) => doubt[i] === false);
+  if (!doubt.includes(true) || right.length < REDRAW.learn) return pieces;
+  const { width: w, height: h, rgb } = c.img;
+  const outlines = all.map((o) => o.outline);
+  const k = maps.k;
+  const small = label(
+    outlines.map((o) => shrunk(o, k)),
+    maps.w,
+    maps.h,
+  );
+  const near = tableColour(maps, small, side / k);
+  const tableAt = (x: number, y: number, at: number[]) => near((x + 0.5) / k - 0.5, (y + 0.5) / k - 0.5, at);
+  const m: DrawMaps = { width: w, height: h, rgb, flow, allowed, own: label(outlines, w, h), tableAt };
+  const colours = learnColours(m, outlines, right, side);
+  let work: number = REDRAW.work;
+  return pieces.map((p, i) => {
+    if (!doubt[i] || work <= 0) return p;
+    const o = outlines[i]!;
+    const { area, cx, cy } = polyAreaCentroid(o.flat());
+    const exp = expAt(cx, cy);
+    const drawn = area >= 1 && redrawOutline(m, colours, o, i + 1, Math.sqrt(exp));
+    if (!drawn) return p;
+    work -= drawn.first.w * drawn.first.h;
+    // With what sticks out of the first drawing, if anything does; else, or when that is no good, the first one.
+    for (const s of [drawn.more, drawn.first]) {
+      if (!s) continue;
+      const q = withScope((sc) => onePiece(cv, sc, c, s.roi, [s.x0, s.y0, s.w, s.h], s.area, exp));
+      if (!q || 'kind' in q || q.flags.cut || q.flags.clump || (readShape(q.outlineMm)?.quality ?? 0) < READ_OK) continue;
+      const inNew = (r: number) => {
+        const x = (r % w) - s.x0;
+        const y = Math.floor(r / w) - s.y0;
+        return x >= 0 && y >= 0 && x < s.w && y < s.h && s.roi[y * s.w + x] === 255;
+      };
+      if (shareInside(o, w, h, inNew) < SEG.redrawKeep) continue;
+      const it: FoundPiece = { ...q, redrawn: p, ...(p.byEdge && { byEdge: true }) };
+      const now = outlines.slice();
+      now[i] = toCheck(it, f).outline;
+      if (judgeOne(maps, now, i, Boolean(it.flags.weak), side, limit) !== false) continue;
+      outlines[i] = now[i]!;
+      return it;
+    }
+    return p;
+  });
 }
 
 /** An outline in photo px, on the photo shrunk by f. */
@@ -2619,19 +2693,23 @@ function shrinkOutline(o: number[], f: number): Vec2[] {
   return r;
 }
 
+/** An outline for the check, on the photo shrunk by f. */
+const toCheck = ({ outlineImg, flags, redrawn }: Pick<FoundPiece, 'outlineImg' | 'flags' | 'redrawn'>, f: number): Outlined => ({
+  outline: shrinkOutline(outlineImg, f),
+  single: !flags.cut && !flags.clump && !flags.checked,
+  pale: Boolean(flags.weak),
+  redrawn: Boolean(redrawn),
+});
+
 /** The check of a photo's outlines. Made here, not in secondLook: it lives on until the scan ends, and must not keep that function's maps. */
 function outlineCheck(maps: CheckMaps, f: number): OutlineCheck {
   return {
     doubtful: (pieces, sidePx) =>
-      doubtfulOutlines(
+      judgeOutlines(
         maps,
-        pieces.map(({ outlineImg, flags }) => ({
-          outline: shrinkOutline(outlineImg, f),
-          single: !flags.cut && !flags.clump && !flags.checked,
-          pale: Boolean(flags.weak),
-        })),
+        pieces.map((p) => toCheck(p, f)),
         sidePx / f,
-      ),
+      ).doubt,
     empty: (spots) =>
       emptySpots(
         maps,

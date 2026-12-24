@@ -693,10 +693,17 @@ export interface RefineContext {
   regions: FoundRegion[];
 }
 
+/**
+ * The single pieces that tell how big a piece is. Those drawn anew (redrawOutline.ts) as they were found first: with their new outlines, or
+ * without them, the size comes out a little different, and some touching pieces were cut at the wrong place or not at all then.
+ */
+const cleanSingles = (pieces: FoundPiece[]): FoundPiece[] =>
+  pieces.map((p) => p.redrawn ?? p).filter((p) => !p.flags.cut && !p.flags.clump && !p.flags.weak && !p.flags.part && !p.byEdge);
+
 /** Single-piece area (photo px²) across the photo: a trimmed plane fit of log(area) over clean single pieces (a tilted phone sees nearer pieces bigger). */
 export function localPieceArea(pieces: FoundPiece[]): ((x: number, y: number) => number) | null {
-  const pts = pieces
-    .filter((p) => !p.flags.cut && !p.flags.clump && !p.flags.weak && !p.flags.part && !p.byEdge && p.sizeMm[0] > 0)
+  const pts = cleanSingles(pieces)
+    .filter((p) => p.sizeMm[0] > 0)
     .filter((p) => Math.max(p.sizeMm[0], p.sizeMm[1]) <= 1.6 * Math.min(p.sizeMm[0], p.sizeMm[1]))
     .map((p) => {
       const c = polyCentroid(p.outlineImg);
@@ -883,8 +890,8 @@ export function insideShare(o: number[], other: number[]): number {
 export function localSizeSure(pieces: FoundPiece[], A1: (x: number, y: number) => number): boolean {
   const L = SPLIT.sizeSpread;
   const at: Array<{ rel: number; a1: number }> = [];
-  for (const p of pieces) {
-    if (p.flags.cut || p.flags.clump || p.flags.weak || p.flags.part || p.byEdge || p.outlineImg.length < 6) continue;
+  for (const p of cleanSingles(pieces)) {
+    if (p.outlineImg.length < 6) continue;
     const [x, y] = polyCentroid(p.outlineImg);
     const a1 = A1(x, y);
     at.push({ rel: Math.abs(polyArea(p.outlineImg)) / a1, a1 });

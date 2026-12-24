@@ -285,6 +285,17 @@ describe('refineClumps', () => {
     expect(localPieceArea(wide)).toBeNull();
   });
 
+  it('those drawn anew by the second look tell it as they were found first (M10 part 8)', () => {
+    const at = (n: number, x: number, k: number) =>
+      Array.from({ length: n }, (_, i) => found(pieceOutline(x + (i % 6) * 280, 100 + Math.floor(i / 6) * 250, [1, -1, 1, -1], S * k)));
+    const others = at(14, 100, 1);
+    const first = at(10, 220, 0.94);
+    const anew = at(10, 220, 1.08).map((p, i) => ({ ...p, redrawn: first[i]! }));
+    const size = (pieces: FoundPiece[]) => localPieceArea(pieces)!(700, 500);
+    expect(size([...others, ...anew])).toBe(size([...others, ...first]));
+    expect(size([...others, ...anew.map((p) => ({ ...p, redrawn: undefined }))])).toBeGreaterThan(1.05 * size([...others, ...first]));
+  });
+
   it('the size plane that most pieces lie on is taken, not the first one found from a flat start', () => {
     // 24 pieces on a steep plane (near ones 3.3 × as big), and a bunch of 10 small ones at the near end (halves of pieces).
     const steep = Array.from({ length: 24 }, (_, i) => {

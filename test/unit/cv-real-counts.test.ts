@@ -84,15 +84,19 @@ const labels: LabelFile[] = readdirSync(LABEL_DIR)
  * M10 part 7 (2026-12-23), the puzzle's box: besideMax = outlines on something beside the table, at most (0 if not given). Before, 2, 3, 1
  * and 5 on IMG_9374, 9377, 9381 and 9383: the puzzle piece printed on the box, its letters, its sides. What is left: a coin each on IMG_9274
  * and 9383, and on IMG_9377 the narrow side of the small box, twice (not with WebKit's pixels).
+ * M10 part 8 (2026-12-24), outlines with a "?" are drawn anew (redrawOutline.ts). The lists of wrong ones on IMG_9127, 9224, 9263 and the
+ * skyline photos were judged again by eye, more strictly than before (half a knob missing is wrong): of the 108 on the skyline photos 52 are
+ * right now, 11 have a small flaw (openOutlines), 42 are still wrong, and 3 were on a box and are gone. So caught is lower. If outlines were
+ * no longer drawn anew, the old wrong ones would come back with their "?" and count as right ones with one: askedMax.
  */
 const FLOOR: Record<string, { single: number; found: number; falseMax: number; twiceMax?: number; besideMax?: number; caught?: number; askedMax?: number }> = {
   // Twice: two heaps of pale pieces lying on each other (3 before part 4).
   IMG_9127: { single: 49, found: 53, falseMax: 0, twiceMax: 2, caught: 4 },
-  IMG_9224: { single: 60, found: 67, falseMax: 4, caught: 10, askedMax: 2 },
+  IMG_9224: { single: 60, found: 67, falseMax: 4, caught: 9, askedMax: 2 },
   IMG_9244: { single: 22, found: 30, falseMax: 5, caught: 12 },
   IMG_9245: { single: 12, found: 16, falseMax: 0, askedMax: 4 },
   IMG_9246: { single: 39, found: 51, falseMax: 1, caught: 1, askedMax: 12 },
-  IMG_9263: { single: 26, found: 26, falseMax: 0, caught: 2 },
+  IMG_9263: { single: 26, found: 26, falseMax: 0 },
   IMG_9264: { single: 26, found: 26, falseMax: 0 },
   IMG_9274: { single: 21, found: 21, falseMax: 0, besideMax: 1, caught: 1 },
   IMG_9276: { single: 21, found: 21, falseMax: 0, caught: 1 },
@@ -107,17 +111,17 @@ const FLOOR: Record<string, { single: number; found: number; falseMax: number; t
   //   IMG_9375 were not among the 3 won there, as first written: they were still missed;
   // - part 4 (the second look by the pieces' edges, SEG.secondLook): below. On all 11: 150 → 6 missed of 1316. IMG_9378, 9379 and
   //   9381 lost 20, 25 and 17 pieces before it, 8 to 14 of them each inside a shine that part 3's rule did not see through.
-  IMG_9374: { single: 119, found: 119, falseMax: 0, caught: 7, askedMax: 1 },
-  IMG_9375: { single: 120, found: 120, falseMax: 0, caught: 13, askedMax: 2 },
-  IMG_9376: { single: 120, found: 120, falseMax: 0, caught: 6 },
-  IMG_9377: { single: 119, found: 119, falseMax: 0, besideMax: 2, caught: 8 },
-  IMG_9378: { single: 119, found: 119, falseMax: 0, caught: 4 },
-  IMG_9379: { single: 115, found: 119, falseMax: 0, caught: 10 },
-  IMG_9380: { single: 120, found: 120, falseMax: 0, caught: 8 },
-  IMG_9381: { single: 117, found: 117, falseMax: 0, caught: 6 },
-  IMG_9382: { single: 119, found: 119, falseMax: 0, caught: 14 },
-  IMG_9383: { single: 119, found: 119, falseMax: 0, besideMax: 1, caught: 13 },
-  IMG_9384: { single: 119, found: 119, falseMax: 0, caught: 5 },
+  IMG_9374: { single: 119, found: 119, falseMax: 0, caught: 1, askedMax: 1 },
+  IMG_9375: { single: 120, found: 120, falseMax: 0, caught: 5, askedMax: 2 },
+  IMG_9376: { single: 120, found: 120, falseMax: 0, caught: 2 },
+  IMG_9377: { single: 119, found: 119, falseMax: 0, besideMax: 2 },
+  IMG_9378: { single: 119, found: 119, falseMax: 0 },
+  IMG_9379: { single: 115, found: 119, falseMax: 0, caught: 5 },
+  IMG_9380: { single: 120, found: 120, falseMax: 0, caught: 1 },
+  IMG_9381: { single: 117, found: 117, falseMax: 0, caught: 1 },
+  IMG_9382: { single: 119, found: 119, falseMax: 0, caught: 2 },
+  IMG_9383: { single: 119, found: 119, falseMax: 0, besideMax: 1, caught: 3 },
+  IMG_9384: { single: 119, found: 119, falseMax: 0, caught: 2 },
 };
 
 interface Counts {
