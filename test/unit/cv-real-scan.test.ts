@@ -95,7 +95,8 @@ describe.skipIf(photos.length === 0)('real photos, marker-free scan', () => {
       for (const p of r.pieces) expect(Number.isFinite(p.areaMm2)).toBe(true);
     }
     console.log(lines.join('\n'));
-  }, 300_000);
+    // (37 photos take about 4 minutes when nothing else runs.)
+  }, 900_000);
 
   it.skipIf(!has9224)(
     'IMG_9224: assembled area reported, loose pieces found (also inside the frame), no objects as pieces, right scale',

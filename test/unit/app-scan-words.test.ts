@@ -127,10 +127,65 @@ describe('the finished-puzzle note', () => {
     expect(await m.saveOpenSpots(p, { ...f, thumb: new Blob([new Uint8Array([1])]) })).toBe(p);
   });
 
+  it('a piece in the holes of the puzzle: not saved either, however few lie on it (M10 part 11)', async () => {
+    const f = fin({ onPuzzle: 1, inHoles: true });
+    expect(m.spotsComplete(f)).toBe(false);
+    expect(m.spotsComplete(fin({ onPuzzle: 0, inHoles: true }))).toBe(false);
+    expect(m.spotsComplete(fin({ onPuzzle: 1, inHoles: false }))).toBe(true);
+    const lines = m.finishedLines(f, project(true));
+    expect(lines[2]).toBe(
+      "One or more loose pieces lie in the holes of the puzzle, so the empty spots under them can't be seen: the empty spots were not saved and your progress is unchanged. Take the loose pieces off the puzzle and take another photo.",
+    );
+    expect(lines.join(' ')).not.toContain('Saved');
+    // With more on it the number says more.
+    expect(m.finishedLines(fin({ onPuzzle: 15, inHoles: true }), project(true))[2]).toMatch(/^About 15 loose pieces lie on the puzzle/);
+    const p = { id: 'x', openSpots: null } as never;
+    expect(await m.saveOpenSpots(p, { ...f, thumb: new Blob([new Uint8Array([1])]) })).toBe(p);
+  });
+
+  it("more spots that it can't tell than gaps, as in a whole sky: the gaps are not saved as all of them (M10 part 11)", async () => {
+    expect(m.spotsComplete(fin({ unsure: m.UNSURE_FEW }))).toBe(true);
+    expect(m.spotsComplete(fin({ gaps: gaps.slice(0, 1), unsure: m.UNSURE_FEW + 1 }))).toBe(false);
+    expect(m.spotsComplete(fin({ gaps: Array.from({ length: 156 }, () => gaps[0]!), unsure: 7 }))).toBe(true);
+    const f = fin({ unsure: 155 });
+    const lines = m.finishedLines(f, project(true));
+    expect(lines[2]).toBe(
+      "155 spots have almost the colour of your table, like a plain sky: the app can't tell if a piece is missing there. Please look yourself. As there are so many, the empty spots were not saved and your progress is unchanged.",
+    );
+    expect(lines.join(' ')).not.toContain('Saved');
+    expect(lines.join(' ')).not.toContain('loose pieces lie');
+    const p = { id: 'x', openSpots: null } as never;
+    expect(await m.saveOpenSpots(p, { ...f, thumb: new Blob([new Uint8Array([1])]) })).toBe(p);
+  });
+
+  it("the spots where the app can't tell are marked on the photo, but not a whole sky of them (M10 part 11)", () => {
+    const corners: Array<[number, number]> = [
+      [0, 0],
+      [280, 0],
+      [280, 360],
+      [0, 360],
+    ];
+    const at = (n: number) => Array.from({ length: n }, (_, i): [number, number] => [5 + 10 * (i % 28), 5 + 10 * Math.floor(i / 28)]);
+    const seen = (n: number) =>
+      fin({ gaps: gaps.slice(0, 1), gapSides: [''], gapsPreview: [[235, 5]], unsure: n, unsurePreview: at(n), cornersPreview: corners });
+    const flags = (n: number) => m.finishedOutlines(seen(n)).map((o) => o.flag);
+    expect(flags(2)).toEqual(['finished', 'maybe', 'maybe', 'gap']);
+    // A square round the spot, a little smaller than a piece.
+    expect(m.finishedOutlines(seen(2))[2]!.points).toEqual([10.5, 0.5, 19.5, 0.5, 19.5, 9.5, 10.5, 9.5]);
+    expect(m.finishedLines(seen(2), project(true, 0))[2]).toMatch(/Please look yourself \(dashed yellow squares on the last photo\)\.$/);
+    expect(m.finishedLines(seen(1), project(true, 0))[2]).toMatch(/Please look yourself \(dashed yellow square on the last photo\)\.$/);
+    expect(flags(m.UNSURE_SHOWN)).toHaveLength(m.UNSURE_SHOWN + 2);
+    expect(flags(m.UNSURE_SHOWN + 1)).toEqual(['finished', 'gap']);
+    expect(m.finishedLines(seen(m.UNSURE_SHOWN + 1), project(true, 0))[2]).toMatch(/Please look yourself\. As there are so many/);
+  });
+
   it('a different grid: the advice stays right after the count', () => {
     const lines = m.finishedLines(fin({ cols: 27, loose: 2 }), { ...project(true), openSpots: undefined });
     expect(lines[1]).toBe('Your puzzle is set to 28 × 36, so nothing was saved from this photo: check the grid, or take the photo again from straight above.');
     expect(lines[2]).toMatch(/^About 2 loose pieces/);
+    // And it isn't called complete: a row of it wasn't seen.
+    const none = m.finishedLines(fin({ cols: 27, gaps: [], gapSides: [], gapsPreview: [] }), project(true));
+    expect(none.join(' ')).not.toMatch(/No gaps found|No other gaps/);
   });
 
   it('a different grid with earlier saved spots of the same number: no "Saved" line (nothing is saved from it)', () => {

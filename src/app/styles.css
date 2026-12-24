@@ -1055,6 +1055,7 @@ pre.logbox {
 .res-object { stroke: var(--ov-object); stroke-dasharray: 3 3; }
 .res-finished { stroke: var(--ov-good); stroke-width: 4; }
 .res-gap { stroke: var(--ov-gap); stroke-width: 3; fill: rgba(255, 59, 59, 0.25); }
+.res-maybe { stroke: var(--ov-warn); stroke-width: 3; stroke-dasharray: 6 4; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .pick-photo { display: inline-flex; align-items: center; cursor: pointer; }
@@ -1219,7 +1220,7 @@ pre.logbox {
 
 /* M9 part 1: outlines and live Undo */
 .res-halo { fill: none; stroke: rgba(0, 0, 0, 0.6); stroke-width: 6; stroke-linejoin: round; stroke-dasharray: none; }
-.res-halo-assembled, .res-halo-gap { stroke-width: 7.2; }
+.res-halo-assembled, .res-halo-gap, .res-halo-maybe { stroke-width: 7.2; }
 .res-halo-finished { stroke-width: 9.6; }
 .live-note { gap: 10px; }
 .live-note .live-note-undo { pointer-events: auto; }

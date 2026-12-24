@@ -13,6 +13,9 @@
  * pieces can't be, they are not saved as the puzzle's empty spots (review 2026-11-11: the leftover pieces
  * would be matched only to them, and every other spot would count as filled); IMG_9280 and IMG_9281, with no
  * piece on them, save theirs (spotsComplete).
+ *
+ * M10 part 11: the four photos are read by the puzzle's net of seams, too, whatever its colours: so it is found with a big pale sky as well,
+ * which passes for table (their upper half repainted here).
  */
 import 'fake-indexeddb/auto';
 import { existsSync } from 'node:fs';
@@ -21,12 +24,14 @@ import { orientSpots, SPOT_THUMB_CELL, straightenQuad } from '../../src/cv/openS
 import { buildBoxGrid } from '../../src/cv/placement';
 import { finishedPuzzle, piecesOnPuzzle, scanFreePixels } from '../../src/cv/scanFreePixels';
 import type { PixelBuffer } from '../../src/cv/frameAnalyser';
+import { applyH, fitHomography } from '../../src/geo/homography';
+import type { Vec2 } from '../../src/project/types';
 import { eraseAllData } from '../../src/db/db';
 import { puzzleProgress } from '../../src/project/progress';
 import { createProject, getBlob, updateProject } from '../../src/project/store';
 import type { FinishedCheck } from '../../src/shared/apis';
 import { getCv, type Cv } from '../helpers/cv';
-import { cropBuffer, resizeBuffer } from '../helpers/images';
+import { cropBuffer, gaussianBlur, resizeBuffer } from '../helpers/images';
 import { decodeRgba, REAL_DIR } from '../helpers/realFixtures';
 
 const has = (n: string) => existsSync(`${REAL_DIR}${n}.jpeg`);
@@ -142,8 +147,10 @@ describe.skipIf(!has('IMG_9244'))('the nearly finished puzzle (IMG_9244)', () =>
     const { r, finished, looseFound } = scanFreePixels(cv, img, PROJECT);
     const f = finished!;
     // As the reader worker counts them.
-    const onPuzzle = piecesOnPuzzle(looseFound ?? (r.registered ? r.pieces : (r.unplaced ?? [])), f);
+    const { pieces: onPuzzle, inHoles } = piecesOnPuzzle(img, looseFound ?? (r.registered ? r.pieces : (r.unplaced ?? [])), f);
     expect(onPuzzle).toBeGreaterThan(scan.OPEN_SPOTS_MAX_ON_PUZZLE);
+    // Most of them lie in its holes.
+    expect(inHoles).toBe(true);
     // As the reader worker makes the thumbnail (straightened, SPOT_THUMB_CELL px per cell).
     const thumb = straightenQuad(img, f.cornersPx as Array<[number, number]>, f.cols * SPOT_THUMB_CELL, f.rows * SPOT_THUMB_CELL);
     const fin: FinishedCheck = {
@@ -158,6 +165,7 @@ describe.skipIf(!has('IMG_9244'))('the nearly finished puzzle (IMG_9244)', () =>
       gapsPreview: f.gapsPx,
       cornersPreview: f.cornersPx as Array<[number, number]>,
       onPuzzle,
+      inHoles,
     };
     await eraseAllData();
     let project = await createProject({ name: 'The Kiss', pieceCount: 1000 });
@@ -169,10 +177,10 @@ describe.skipIf(!has('IMG_9244'))('the nearly finished puzzle (IMG_9244)', () =>
     expect(lines.join(' ')).not.toContain('Saved');
 
     // The same spots from a photo with no piece on the puzzle are saved.
-    const saved = await scan.saveOpenSpots(project, { ...fin, onPuzzle: 0 });
+    const saved = await scan.saveOpenSpots(project, { ...fin, onPuzzle: 0, inHoles: false });
     expect(saved.openSpots).toMatchObject({ cols: 28, rows: 36, gaps: f.gaps, gapSides: f.gapSides });
     expect(await getBlob(saved.openSpots!.thumbBlobId)).toBeDefined();
-    expect(scan.finishedLines({ ...fin, onPuzzle: 0 }, saved)).toContain(
+    expect(scan.finishedLines({ ...fin, onPuzzle: 0, inHoles: false }, saved)).toContain(
       `Saved these ${f.gaps.length} empty spots: add the box picture and your leftover pieces will be matched only to them.`,
     );
 
@@ -201,11 +209,98 @@ describe.skipIf(!has('IMG_9280') || !has('IMG_9281'))('finished puzzles with no 
   it('keep saving their open spots (review 2026-11-11)', async () => {
     const cv = await getCv();
     for (const n of ['IMG_9280', 'IMG_9281']) {
-      const { r, finished, looseFound } = scanFreePixels(cv, await photo(cv, n), PROJECT);
+      const img = await photo(cv, n);
+      const { r, finished, looseFound } = scanFreePixels(cv, img, PROJECT);
       expect(finished, n).not.toBeNull();
       expect(finished!.gaps.length, n).toBeGreaterThan(0);
-      const onPuzzle = piecesOnPuzzle(looseFound ?? (r.registered ? r.pieces : (r.unplaced ?? [])), finished!);
-      expect(scan.spotsComplete({ onPuzzle }), `${n}: ${onPuzzle} pieces on the puzzle`).toBe(true);
+      const on = piecesOnPuzzle(img, looseFound ?? (r.registered ? r.pieces : (r.unplaced ?? [])), finished!);
+      expect(scan.spotsComplete({ onPuzzle: on.pieces, inHoles: on.inHoles }), `${n}: ${JSON.stringify(on)} on the puzzle`).toBe(true);
     }
   }, 600_000);
+});
+
+/** The photo with the puzzle's upper half repainted as a pale sky, in the colour of the table: its seams, its light and its holes stay. */
+function withSky(cv: Cv, img: PixelBuffer, corners: Vec2[], gaps: Array<[number, number]>): PixelBuffer {
+  const toGrid = fitHomography(corners, [
+    [0, 0],
+    [28, 0],
+    [28, 36],
+    [0, 36],
+  ])!;
+  const luma = (b: PixelBuffer, k: number) => 0.299 * b.data[k]! + 0.587 * b.data[k + 1]! + 0.114 * b.data[k + 2]!;
+  const soft = gaussianBlur(cv, img, 4, Math.hypot(corners[1]![0] - corners[0]![0], corners[1]![1] - corners[0]![1]) / 28 / 6);
+  const empty = new Set(gaps.map(String));
+  const data = new Uint8Array(img.data);
+  // The table left and right of the puzzle, by height.
+  const toPhoto = fitHomography(
+    [
+      [0, 0],
+      [28, 0],
+      [28, 36],
+      [0, 36],
+    ],
+    corners,
+  )!;
+  const table = Array.from({ length: 19 }, (_, v) =>
+    [-0.4, 28.4].map((u) => {
+      const [x, y] = applyH(toPhoto, [u, v]).map(Math.round) as Vec2;
+      const k = Math.max(0, Math.min(img.height - 1, y)) * img.stride + 4 * Math.max(0, Math.min(img.width - 1, x));
+      return [0, 1, 2].map((c) => soft.data[k + c]!);
+    }),
+  );
+  const usual = [0, 1, 2].map(
+    (c) =>
+      table
+        .flat()
+        .map((q) => q[c]!)
+        .sort((a, b) => a - b)[19]!,
+  );
+  for (let y = 0; y < img.height; y++)
+    for (let x = 0; x < img.width; x++) {
+      const [u, v] = applyH(toGrid, [x, y]);
+      if (u < 0 || u >= 28 || v < 0 || v >= 18 || empty.has(`${Math.floor(u)},${Math.floor(v)}`)) continue;
+      const k = y * img.stride + 4 * x;
+      // What is much darker than round it is a seam and stays; of the print's own light and dark a tenth.
+      const r = Math.min(1.1, luma(img, k) / Math.max(8, luma(soft, y * soft.stride + 4 * x)));
+      const f = r < 0.9 ? r : 1 + 0.1 * (r - 1);
+      for (let c = 0; c < 3; c++) data[k + c] = Math.max(0, Math.min(255, usual[c]! * f));
+    }
+  return { data, width: img.width, height: img.height, stride: img.stride };
+}
+
+describe('the finished puzzle found by its seams (M10 part 11)', () => {
+  const asPuzzle = { pieceCount: 1000, grid: { cols: 28, rows: 36 }, ofPuzzle: true };
+  for (const [name, missing] of [
+    ['IMG_9244', 161],
+    ['IMG_9272', 0],
+    ['IMG_9280', 21],
+    ['IMG_9281', 21],
+  ] as const)
+    it.skipIf(!has(name))(
+      `${name}: as it is, and with a pale sky in the colour of the table`,
+      async () => {
+        const cv = await getCv();
+        const img = await photo(cv, name);
+        const f = finishedPuzzle(cv, img, [], asPuzzle)!;
+        expect(f).not.toBeNull();
+        expect([f.cols, f.rows]).toEqual([28, 36]);
+        const right = (gaps: Array<[number, number]>, atLeast: number) => {
+          if (name !== 'IMG_9244') return expect(gaps.length).toBe(missing);
+          expect(gaps.filter((q) => !holes.has(String(q)))).toEqual([]);
+          return expect(gaps.length).toBeGreaterThanOrEqual(atLeast);
+        };
+        right(f.gaps, 150);
+        const all: Array<[number, number]> = name === 'IMG_9244' ? [...holes].map((q) => q.split(',').map(Number) as [number, number]) : f.gaps;
+        const sky = withSky(cv, img, f.cornersPx, all);
+        const g = finishedPuzzle(cv, sky, [], asPuzzle)!;
+        expect(g).not.toBeNull();
+        expect([g.cols, g.rows]).toEqual([28, 36]);
+        // (Some of the holes in it can't be told from its pieces.)
+        right(g.gaps, 135);
+        // The corners are the same within a third of a piece.
+        const piece = Math.hypot(f.cornersPx[1]![0] - f.cornersPx[0]![0], f.cornersPx[1]![1] - f.cornersPx[0]![1]) / 28;
+        expect(Math.max(...g.cornersPx.map(([x, y], i) => Math.hypot(x - f.cornersPx[i]![0], y - f.cornersPx[i]![1])))).toBeLessThan(piece / 3);
+      },
+      600_000,
+    );
 });

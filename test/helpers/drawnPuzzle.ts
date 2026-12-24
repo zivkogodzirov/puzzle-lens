@@ -4,7 +4,11 @@
  * photos show one puzzle only, and none with a plain sky.
  */
 import type { PixelBuffer } from '../../src/cv/frameAnalyser';
+import { applyH, fitHomography } from '../../src/geo/homography';
 import type { Vec2 } from '../../src/project/types';
+import type { Cv } from './cv';
+import type { Thing } from './drawnTable';
+import { bufferToMat, matToBuffer } from './images';
 
 export type Rgb = [number, number, number];
 
@@ -24,16 +28,24 @@ export interface DrawnPuzzle {
   glare?: (u: number, v: number) => number;
   /** How dark a seam is: its share of the print's brightness. */
   seam?: number;
+  /** The table's width round the puzzle (in pieces). */
+  margin?: number;
   seed?: number;
+}
+
+export interface PuzzlePhoto {
+  img: PixelBuffer;
+  /** Of the puzzle (photo px): top left, top right, bottom right, bottom left. */
+  corners: Vec2[];
+  /** The piece at a pixel (row × columns + column); −1: the table. */
+  owner: Int32Array;
 }
 
 const CREAM: Rgb = [236, 232, 222];
 
-export function drawPuzzle({ cols, rows, cell, holes = [], print, table = CREAM, light = () => 1, glare = () => 0, seam = 0.45, seed = 1 }: DrawnPuzzle): {
-  img: PixelBuffer;
-  corners: Vec2[];
-} {
-  const margin = Math.round(1.6 * cell);
+export function drawPuzzle(d: DrawnPuzzle): PuzzlePhoto {
+  const { cols, rows, cell, holes = [], print, table = CREAM, light = () => 1, glare = () => 0, seam = 0.45, seed = 1 } = d;
+  const margin = Math.round((d.margin ?? 1.6) * cell);
   const W = cols * cell + 2 * margin;
   const H = rows * cell + 2 * margin;
   let s = seed;
@@ -94,7 +106,53 @@ export function drawPuzzle({ cols, rows, cell, holes = [], print, table = CREAM,
       [x1, y1],
       [margin, y1],
     ],
+    owner: at,
   };
+}
+
+/** Lays things on a drawn photo, in their order: with their dark cut side and their shadow below left. */
+export function lay({ data, width: W, height: H }: PixelBuffer, things: Thing[]): void {
+  for (const t of things) {
+    const s = t.shadow?.px ?? 0;
+    const r = t.rim?.px ?? 0;
+    const x0 = Math.max(0, Math.floor(t.box[0] - s));
+    const y1 = Math.min(H, Math.ceil(t.box[3] + s));
+    for (let y = Math.max(0, Math.floor(t.box[1])); y < y1; y++)
+      for (let x = x0; x < Math.min(W, Math.ceil(t.box[2])); x++) {
+        const k = (y * W + x) * 4;
+        if (!t.has(x, y)) {
+          if (s && t.has(x + s, y - s)) for (let c = 0; c < 3; c++) data[k + c]! *= t.shadow!.dark;
+          continue;
+        }
+        const rgb = typeof t.rgb === 'function' ? t.rgb(x, y) : t.rgb;
+        const atRim = r > 0 && (!t.has(x - r, y) || !t.has(x + r, y) || !t.has(x, y - r) || !t.has(x, y + r));
+        const f = !atRim ? 1 : typeof t.rim!.dark === 'function' ? t.rim!.dark(x, y) : t.rim!.dark;
+        for (let c = 0; c < 3; c++) data[k + c] = Math.max(0, Math.min(255, rgb[c]! * f));
+      }
+  }
+}
+
+/** The photo as seen from elsewhere: its four corners (top left, top right, bottom right, bottom left) come to lie at `to`. */
+export function seenFrom(cv: Cv, { img, corners }: Pick<PuzzlePhoto, 'img' | 'corners'>, to: (corner: Vec2) => Vec2): Pick<PuzzlePhoto, 'img' | 'corners'> {
+  const { width: W, height: H } = img;
+  const from: Vec2[] = [
+    [0, 0],
+    [W, 0],
+    [W, H],
+    [0, H],
+  ];
+  const M = fitHomography(from, from.map(to))!;
+  const src = bufferToMat(cv, img, 4);
+  const dst = new cv.Mat();
+  const m = cv.matFromArray(3, 3, cv.CV_64F, [...M]);
+  try {
+    cv.warpPerspective(src, dst, m, new cv.Size(W, H), cv.INTER_LINEAR, cv.BORDER_REPLICATE);
+    return { img: matToBuffer(dst), corners: corners.map((q) => applyH(M, q)) };
+  } finally {
+    src.delete();
+    dst.delete();
+    m.delete();
+  }
 }
 
 /** A picture of many colours: one per piece, from a fixed list, never the table's. */

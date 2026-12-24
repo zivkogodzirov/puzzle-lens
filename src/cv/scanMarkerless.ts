@@ -30,6 +30,7 @@ import {
   type FindResult,
   type FoundPiece,
   type FoundRegion,
+  type KnownPuzzle,
 } from './pieceFinder';
 import { applyH, IDENTITY, invertH, mulH } from '../geo/homography';
 import { restIn } from '../geo/outlines';
@@ -242,7 +243,7 @@ function scaleFrame(W: number, H: number, ppm: number): { imgToMm: Mat3; mmToImg
 export function findPiecesAt(
   cv: Cv,
   rgba: PixelBuffer,
-  o: { pxPerMm: number; zoom: number; table: TableModel | null; pieceAreaMm2: number; secondLater?: boolean },
+  o: { pxPerMm: number; zoom: number; table: TableModel | null; pieceAreaMm2: number; secondLater?: boolean; puzzle?: KnownPuzzle },
 ): { frame: { imgToMm: Mat3; mmToImg: Mat3 }; res: FindResult } {
   const frame = scaleFrame(rgba.width, rgba.height, o.pxPerMm);
   const res = findPieces(cv, rgba, {
@@ -255,6 +256,7 @@ export function findPiecesAt(
     pieceAreaMm2: o.pieceAreaMm2,
     withGlareMask: false,
     secondLater: o.secondLater,
+    puzzle: o.puzzle,
   });
   return { frame, res };
 }

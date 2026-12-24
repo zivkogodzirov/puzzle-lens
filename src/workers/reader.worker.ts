@@ -369,12 +369,12 @@ const api: ReaderApi = {
       // The pieces found but not placed, and their scale, are not sent back.
       const { unplaced, unplacedPxPerMm, ...scan } = r;
       let loose = 0;
-      let onPuzzle = 0; // M10 fix: pieces lying on the puzzle (its gaps under them can't be seen)
+      let on = { pieces: 0, inHoles: false }; // M10 fix: pieces lying on the puzzle (its gaps under them can't be seen)
       if (finishedRaw) {
         // Found again at the puzzle's own scale when the scan's scale was far from it (scanFreePixels).
         let seen = looseFound ?? (r.registered ? r.pieces : (unplaced ?? []));
         loose = loosePiecesBeside(seen, finishedRaw);
-        onPuzzle = piecesOnPuzzle(seen, finishedRaw);
+        on = piecesOnPuzzle(rgba, seen, finishedRaw);
         if (loose && (looseFound || !r.registered) && opts.findCoin) {
           // These pieces may still hold the coin (it was taken out of r.pieces only): the coin found
           // above, else look for it at the puzzle's own scale.
@@ -427,10 +427,12 @@ const api: ReaderApi = {
         gaps: finishedRaw.gaps,
         gapSides: finishedRaw.gapSides,
         unsure: finishedRaw.unsure,
+        unsurePreview: finishedRaw.unsurePx.map(([x, y]) => [x * previewScale, y * previewScale] as [number, number]),
         gapsPreview: finishedRaw.gapsPx.map(([x, y]) => [x * previewScale, y * previewScale] as [number, number]),
         cornersPreview: finishedRaw.cornersPx.map(([x, y]) => [x * previewScale, y * previewScale] as [number, number]),
         loose,
-        onPuzzle,
+        onPuzzle: on.pieces,
+        inHoles: on.inHoles,
       };
       const outlinesPreview = r.pieces.map((p) => p.outlineImg.filter((_, i) => i % 4 < 2).map((v) => v * previewScale));
       const regionsPreview = (r.regions ?? [])

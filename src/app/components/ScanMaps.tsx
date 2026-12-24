@@ -96,8 +96,8 @@ export function CoverageMap({
   );
 }
 
-/** How an outline on the photo result is drawn: pieces (ok/clump/weak), areas, a finished puzzle's frame and its gaps. */
-export type OutlineFlag = 'ok' | 'clump' | 'weak' | 'assembled' | 'object' | 'finished' | 'gap';
+/** How an outline on the photo result is drawn: pieces (ok/clump/weak), areas, a finished puzzle's frame, its gaps, and spots that may be one. */
+export type OutlineFlag = 'ok' | 'clump' | 'weak' | 'assembled' | 'object' | 'finished' | 'gap' | 'maybe';
 
 /** The flags a person can act on in the photo viewer: a tap on one zooms to it and offers "Retake" or "It's fine". */
 const ACTIONABLE: Partial<Record<OutlineFlag, string>> = {
@@ -130,10 +130,10 @@ function LegendEntry({ flag, children }: { flag: OutlineFlag; children: string }
   return (
     <li class="photo-legend-item">
       <svg width="40" height="22" viewBox="0 0 40 22" aria-hidden="true">
-        {flag === 'gap' ? (
+        {flag === 'gap' || flag === 'maybe' ? (
           <>
-            <rect x="13" y="4" width="14" height="14" class="res-halo res-halo-gap" />
-            <rect x="13" y="4" width="14" height="14" class="res-outline res-gap" />
+            <rect x="13" y="4" width="14" height="14" class={`res-halo res-halo-${flag}`} />
+            <rect x="13" y="4" width="14" height="14" class={`res-outline res-${flag}`} />
           </>
         ) : flag === 'object' ? (
           <SvgCross cx={20} cy={11} k={0.8} />
@@ -158,6 +158,7 @@ const LEGEND: Array<[OutlineFlag, string]> = [
   ['assembled', 'Joined pieces'],
   ['finished', 'The puzzle'],
   ['gap', 'Possible gap'],
+  ['maybe', 'Can’t tell'],
 ];
 
 /**

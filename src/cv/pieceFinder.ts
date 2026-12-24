@@ -191,6 +191,13 @@ export interface SecondLook {
   coins?: Disc[];
 }
 
+/** In photo px. */
+export interface KnownPuzzle {
+  corners: ReadonlyArray<readonly [number, number]>;
+  /** Where something may lie on it, or in its holes: loose pieces are looked for by their rims only there and beside the puzzle. */
+  places: Vec2[][];
+}
+
 export interface FindOptions {
   imgToTable: Mat3;
   tableToImg: Mat3;
@@ -212,6 +219,8 @@ export interface FindOptions {
    * only a guess it finds "pieces" inside pieces, and the scan would trust that scale (IMG_9277).
    */
   secondLater?: boolean;
+  /** A finished puzzle that is known to be in the photo (M10 part 11), so that its own thousand pieces aren't looked for by their rims. */
+  puzzle?: KnownPuzzle;
   /** Tests/tuning only: filled with intermediate images (class map, masks, field). */
   debug?: Record<string, unknown>;
 }
@@ -546,6 +555,8 @@ export const SEG = {
    */
   rims: true as boolean,
   rimAround: 1,
+  /** With a finished puzzle in the photo (FindOptions.puzzle), what is this far beside it (× a piece's side), or lies on it. */
+  rimBeside: 0.25,
   /** Touching pieces are at least this big (× a piece): below it is one piece, perhaps with long knobs (splitClumps.ts sorts these out). */
   rimTwo: 1.5,
   /**
@@ -756,7 +767,8 @@ function run(cv: Cv, sc: CvScope, rgba: PixelBuffer, opts: FindOptions): FindRes
 
   // 7–9. Blobs → pieces.
   const prof: BlobCtx['prof'] = { outline: 0, colour: 0, flags: 0 };
-  const ctx: BlobCtx = { prof, rgba, img, field, cls, white, pieceMask, cardZone, cards: Boolean(opts.map), glare, geo, factor, sppm, prior, W, H };
+  const { puzzle } = opts;
+  const ctx: BlobCtx = { prof, rgba, img, field, cls, white, pieceMask, cardZone, cards: Boolean(opts.map), glare, geo, factor, sppm, prior, puzzle, W, H };
   let { pieces, regions, expAt } = withScope((s2) => blobsToPieces(cv, s2, ctx));
   lap('pieces');
   // The second look (M10 part 4), on a table smooth enough for it, and the pieces by their rims (M10 part 9). Its own search for the table
@@ -2094,6 +2106,7 @@ interface BlobCtx {
   factor: number;
   sppm: number;
   prior: number;
+  puzzle?: KnownPuzzle;
   W: number;
   H: number;
 }
@@ -2823,11 +2836,24 @@ function rimLook(
     const { area, cx, cy } = polyAreaCentroid(p.outlineImg);
     return area / (f * f) >= SEG.rimTwo * expAt(cx / f, cy / f);
   });
+  // A finished puzzle, and a little more all round it.
+  const puzzle = c.puzzle ? grownQuad(small(c.puzzle.corners.flat()), SEG.rimBeside * Math.sqrt(expAt(w / 2, h / 2))) : null;
+  const onPuzzle = (x: number, y: number) => puzzle !== null && inPoly(puzzle, x, y);
+  /** Of an outline what lies beside the puzzle: all of it, or the stretches of it that do. */
+  const beside = (o: Vec2[]): Vec2[][] => {
+    const runs: Vec2[][] = [[]];
+    for (const q of o)
+      if (onPuzzle(q[0], q[1])) runs.push([]);
+      else runs[runs.length - 1]!.push(q);
+    return runs.filter((r) => r.length > 1);
+  };
   // (A marker card looks like one.)
-  const lids = whole || !range || c.cards ? [] : lidsBeside(cv, c, range, expAt(w / 2, h / 2));
+  const lids = (whole || !range || c.cards ? [] : lidsBeside(cv, c, range, expAt(w / 2, h / 2))).filter(
+    ([x0, y0, x1, y1]) => !onPuzzle((x0 + x1) / 2, (y0 + y1) / 2),
+  );
   if (!whole) {
-    for (const { outlineImg } of [...touching, ...regions.filter((r) => !r.part)]) {
-      const o = small(outlineImg);
+    const open = [...touching, ...regions.filter((r) => !r.part)].flatMap(({ outlineImg }) => beside(small(outlineImg)));
+    for (const o of [...open, ...(c.puzzle?.places ?? []).map((q) => small(q.flat()))]) {
       const xs = o.map((q) => q[0]);
       const ys = o.map((q) => q[1]);
       add([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]);
@@ -3081,7 +3107,7 @@ function rimLook(
     if (!here.length) continue;
     const { cx, cy } = polyAreaCentroid(r.outlineImg);
     const area = here.reduce((sum, i) => sum + found[i - 1]!.at.area, 0);
-    const isBuilt = r.kind === 'assembled' && px.some((p) => built[p]);
+    const isBuilt = r.kind === 'assembled' && (onPuzzle(cx / f, cy / f) || px.some((p) => built[p]));
     if (full < SEG.rimCoin * f * f * expAt(cx / f, cy / f) && full > RIMS.filled * hullArea(r.outlineImg)) here.forEach(leave);
     else if (isBuilt) {
       // Loose pieces lying against a built puzzle: none that may be built in.
@@ -3108,6 +3134,17 @@ function rimLook(
   const free = ({ at, beside }: (typeof found)[number]) => at.score >= SEG.rimFree && !at.tied && !at.shut && !beside;
   const take = found.filter((q, i) => taken[i + 1] && (whole || placed[i + 1] || free(q)));
   return { pieces: [...keep, ...take.map((q) => q.piece), ...extra], regions: left };
+}
+
+/** Four corners, each moved out from their middle by about `by` px across and down, as a flat outline. */
+function grownQuad(q: Vec2[], by: number): number[] {
+  const mx = q.reduce((n, p) => n + p[0], 0) / q.length;
+  const my = q.reduce((n, p) => n + p[1], 0) / q.length;
+  return q.flatMap(([x, y]) => {
+    const d = Math.hypot(x - mx, y - my) || 1;
+    const k = 1 + (Math.SQRT2 * by) / d;
+    return [mx + k * (x - mx), my + k * (y - my)];
+  });
 }
 
 /** An outline in photo px, on the photo shrunk by f. */

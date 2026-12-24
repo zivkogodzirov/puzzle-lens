@@ -6,9 +6,31 @@ The steps for the newest part are also inside the app: tap the round **🧪** bu
 
 1. On Wi-Fi, open the app and leave it open for about 15 seconds. When the banner **"A new version of Puzzle Lens is ready"** shows, tap **Reload**.
 2. No banner? Close the app completely (swipe it up and away), open it again and wait again.
-3. Tap **🧪**: the page must start with **"M10, part 10"**. If it doesn't, send me a screenshot of **Settings** (the version is there).
+3. Tap **🧪**: the page must start with **"M10, part 11"**. If it doesn't, send me a screenshot of **Settings** (the version is there).
 
 (Parts 1 to 4 reached your iPhone together on 2026-12-22: until then one small file was missing on the website, my mistake.)
+
+## Part 11: a finished puzzle with a big pale sky
+
+**New:** the app recognises a finished or nearly finished puzzle also when a big part of its picture is a pale sky, as on your skyline puzzle.
+
+**Why:** the app found the puzzle by its colours: what doesn't look like your table is puzzle. A pale sky looks like your table. So for the app the puzzle ended below the sky, and the photo was read as one of loose pieces.
+
+**How:** the app now looks for the net of seams between the pieces. A table is smooth over wide stretches. In a puzzle there is a seam at least at every piece, whatever its colour. What is shut in by smooth table and has four straight sides may be the puzzle. It is one when its seams repeat as often as the box says, and go round knobs: tiles or a squared cloth have straight lines and don't count.
+
+**Measured:** 26 pictures made of your 4 photos of *The Kiss* with a painted sky: recognised 0 → 26, all as 28 × 36, with no piece taken for a hole. Your 4 photos as before: 156 holes on IMG_9244, 21 on IMG_9280 and IMG_9281, none on IMG_9272. None of your 26 other photos is taken for a finished puzzle. Loose pieces that I laid into the holes on the Mac: noticed on 22 of 24 pictures.
+
+Tap **Whole table** above the big button before every photo here (after the first photo the app changes to Close-ups by itself).
+
+1. *The Kiss* (if it has no holes, take 5 pieces out, two of them side by side): take all loose pieces off the puzzle, and leave about a hand's width of table all round it in the photo.
+2. **Picture** tab → **Photograph the puzzle so far**, one photo from straight above. Does the card say "Finished puzzle: 28 across × 36 down", and is the number of gaps about right?
+3. **See photo**: a red square on nearly every hole, and none on a piece? If there are dashed yellow squares ("Can't tell"), are those spots really hard to tell?
+4. Lay 2 loose pieces into the holes, not pressed in, and take another photo. Does the card say that loose pieces lie in the holes or on the puzzle, and that the empty spots were not saved?
+5. Take them out again and take one last photo, so that the right spots are saved.
+6. **When your skyline puzzle is finished, or nearly:** steps 1 to 3 with it. Does the card say "Finished puzzle" with the right number across and down?
+7. Send a screenshot when a finished puzzle isn't recognised, and of any red square on a piece.
+
+**Still to do:** a puzzle with a pale sky on a table with strong lines (planks, tiles, a checked cloth), or with hardly any table round it in the photo, may not be recognised.
 
 ## Part 10: missed holes, a coin, bare table
 
@@ -28,8 +50,6 @@ Tap **Whole table** above the big button before every photo here (after the firs
 4. **See photo**: a red square on nearly every hole, and none on a piece?
 5. No puzzle with holes at hand? Take 5 pieces out of a finished one, two of them side by side.
 6. Send a screenshot of any hole without a red square, of any red square on a piece, and of any outline on a coin or on bare table.
-
-**Still to do:** your skyline puzzle, when it is finished. On drawn pictures with a big pale sky the app doesn't recognise the whole puzzle yet (the version before didn't either).
 
 ## Part 9: heaps, box lids and touching pieces
 

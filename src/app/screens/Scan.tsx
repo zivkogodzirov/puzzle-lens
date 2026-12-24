@@ -1019,9 +1019,16 @@ export async function saveOpenSpots(project: Project, fin: FinishedCheck): Promi
  */
 export const OPEN_SPOTS_MAX_ON_PUZZLE = 2;
 
-/** The gaps read from this photo can stand for all the puzzle's empty spots (few pieces lying on it). */
-export function spotsComplete(fin: Pick<FinishedCheck, 'onPuzzle'>): boolean {
-  return (fin.onPuzzle ?? 0) <= OPEN_SPOTS_MAX_ON_PUZZLE;
+/** No loose pieces hide the puzzle's empty spots: few lie on it, and none in its holes. */
+const nothingOnIt = (fin: Pick<FinishedCheck, 'onPuzzle' | 'inHoles'>): boolean => !fin.inHoles && (fin.onPuzzle ?? 0) <= OPEN_SPOTS_MAX_ON_PUZZLE;
+
+/** So many spots may be empty, too, that the gaps found can't stand for all (M10 part 11: a whole sky in the table's colour). */
+const tooUnsure = ({ gaps = [], unsure = 0 }: Partial<Pick<FinishedCheck, 'gaps' | 'unsure'>>): boolean => unsure > Math.max(UNSURE_FEW, gaps.length / 2);
+export const UNSURE_FEW = 3;
+
+/** The gaps read from this photo can stand for all the puzzle's empty spots. */
+export function spotsComplete(fin: Pick<FinishedCheck, 'onPuzzle' | 'inHoles'> & Partial<Pick<FinishedCheck, 'gaps' | 'unsure'>>): boolean {
+  return nothingOnIt(fin) && !tooUnsure(fin);
 }
 
 /** No empty spot, and none that could be one: a plain sky in the table's colour (FinishedCheck.unsure) can hide a missing piece. */
@@ -1054,10 +1061,13 @@ export function finishedLines(fin: FinishedCheck, project: Pick<Project, 'grid' 
   }
   // M10 fix: pieces lying on the puzzle hide some of its empty spots: nothing saved (saveOpenSpots).
   const complete = spotsComplete(fin);
-  if (same && !complete)
+  if (same && !nothingOnIt(fin)) {
+    const on = fin.onPuzzle ?? 0;
+    const what = on > OPEN_SPOTS_MAX_ON_PUZZLE ? `About ${on} loose pieces lie on the puzzle` : 'One or more loose pieces lie in the holes of the puzzle';
     lines.push(
-      `${fin.onPuzzle === 1 ? '1 loose piece lies' : `About ${fin.onPuzzle} loose pieces lie`} on the puzzle, so the empty spots under them can't be seen: the empty spots were not saved and your progress is unchanged. Take the loose pieces off the puzzle and take another photo.`,
+      `${what}, so the empty spots under them can't be seen: the empty spots were not saved and your progress is unchanged. Take the loose pieces off the puzzle and take another photo.`,
     );
+  }
   if (same && complete && gaps && project.openSpots && project.openSpots.gaps.length === gaps)
     lines.push(
       project.box
@@ -1073,10 +1083,11 @@ export function finishedLines(fin: FinishedCheck, project: Pick<Project, 'grid' 
   const unsure = fin.unsure ?? 0;
   if (unsure)
     lines.push(
-      `${unsure === 1 ? '1 spot has' : `${unsure} spots have`} almost the colour of your table, like a plain sky: the app can't tell if a piece is missing there. Please look yourself.`,
+      `${unsure === 1 ? '1 spot has' : `${unsure} spots have`} almost the colour of your table, like a plain sky: the app can't tell if a piece is missing there. Please look yourself${unsureShown(fin).length ? ` (dashed yellow ${unsure === 1 ? 'square' : 'squares'} on the last photo)` : ''}.${same && gaps && nothingOnIt(fin) && !complete ? ' As there are so many, the empty spots were not saved and your progress is unchanged.' : ''}`,
     );
-  if (!gaps) lines.push(unsure ? 'No other gaps found.' : 'No gaps found: every spot has a piece.');
-  else {
+  // (Not when its count isn't the puzzle's: then a row or more of it wasn't seen.)
+  if (!gaps && same) lines.push(unsure ? 'No other gaps found.' : 'No gaps found: every spot has a piece.');
+  if (gaps) {
     const list = fin.gaps
       .slice(0, 6)
       .map(([c, r]) => `column ${c + 1}, row ${r + 1}`)
@@ -1089,14 +1100,20 @@ export function finishedLines(fin: FinishedCheck, project: Pick<Project, 'grid' 
   return lines;
 }
 
-/** The puzzle's frame and a red square on each gap, for the photo result. */
-function finishedOutlines(fin: FinishedCheck): PhotoOutline[] {
+/** Up to so many spots that the app can't tell are marked on the photo; of a whole sky in the table's colour none is. */
+export const UNSURE_SHOWN = 60;
+const unsureShown = ({ unsurePreview: at = [] }: Pick<FinishedCheck, 'unsurePreview'>) => (at.length > UNSURE_SHOWN ? [] : at);
+
+/** The puzzle's frame, a red square on each gap, and a dashed one where the app can't tell, for the photo result. */
+export function finishedOutlines(fin: FinishedCheck): PhotoOutline[] {
   const c = fin.cornersPreview;
   const side = Math.min(Math.hypot(c[1]![0] - c[0]![0], c[1]![1] - c[0]![1]) / fin.cols, Math.hypot(c[3]![0] - c[0]![0], c[3]![1] - c[0]![1]) / fin.rows);
   const h = side * 0.45;
+  const square = ([x, y]: [number, number]) => [x - h, y - h, x + h, y - h, x + h, y + h, x - h, y + h];
   return [
     { points: c.flat(), flag: 'finished' },
-    ...fin.gapsPreview.map(([x, y]) => ({ points: [x - h, y - h, x + h, y - h, x + h, y + h, x - h, y + h], flag: 'gap' as const })),
+    ...unsureShown(fin).map((q) => ({ points: square(q), flag: 'maybe' as const })),
+    ...fin.gapsPreview.map((q) => ({ points: square(q), flag: 'gap' as const })),
   ];
 }
 

@@ -48,8 +48,12 @@ export interface AssembledGrid {
   gapSides: string[];
   /** How many of the gaps have the colour of the table beside the puzzle (the others lie in a darker or brighter light). */
   sameLight: number;
-  /** Cells in the table's colour that look just like the piece beside them, with a seam between: a plain sky, or a hole in it. No gaps. */
+  /**
+   * How many cells may be a hole: in the table's colour, but like the pieces beside them, with a seam between (a plain sky, or a hole in it), or
+   * not clearly enough unlike those. No gaps. And each one's centre in photo px.
+   */
   unsure: number;
+  unsurePx: Array<[number, number]>;
 }
 
 /** Below this seam strength the count is not trusted. */
@@ -416,16 +420,119 @@ const GRID_COMB_MARGIN = 1.15;
 const GRID_EDGE_MARGIN = 0.5;
 
 /**
+ * alignToSeams, in pieces: how far a side may move, and either end of it from there (where many pieces are out, few seams hold an end); in
+ * steps of `step`, on a profile blurred by `blur`. How wide the bands at the sides are (share). The corners were found at the puzzle's edge:
+ * an end that is `off` pieces away from it counts `pull` × off² less (IMG_9244 with a fifth of its pieces out: top left 0.46 off, now 0.28).
+ */
+const ALIGN = { reach: 0.45, lean: 0.15, step: 0.03, blur: 0.03, band: 0.35, size: 1500, pull: 0.5 };
+
+/**
+ * Four corners lined up with the seams, and the count of columns and rows across and down the straightened picture that fits them best. For
+ * corners found within half a piece or so (puzzleNet.ts): near the left and the right side an even comb of the rows is moved and stretched
+ * until most seams lie on it, and near the top and the bottom one of the columns; the four sides go through its ends. (IMG_9280 with its
+ * bottom a sixth of a piece too low read 36.51 rows for its 36.)
+ */
+export function alignToSeams(
+  cv: Cv,
+  rgba: PixelBuffer,
+  corners: Point[],
+  opts: { pieceCount: number; grid?: { cols: number; rows: number } | null },
+): { corners: Point[]; nX: number; nY: number } | null {
+  const { width: W, height: H, data } = rectifyQuad(cv, rgba, 'RGBA', corners, { maxSide: ALIGN.size });
+  if (W < 64 || H < 64) return null;
+  const g = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) g[i] = 0.299 * data[i * 4]! + 0.587 * data[i * 4 + 1]! + 0.114 * data[i * 4 + 2]!;
+  const R = Math.max(1, Math.round(Math.min(W, H) / 700));
+  const m = Math.round(0.02 * Math.min(W, H));
+  /** How dark the seams are along each row (or column) of a band. */
+  const profile = (down: boolean, from: number, to: number): Float64Array => {
+    const p = new Float64Array(down ? H : W);
+    const d = down ? R * W : R;
+    const [x0, x1, y0, y1] = down ? [Math.max(m, from), Math.min(W - m, to), R, H - R] : [R, W - R, Math.max(m, from), Math.min(H - m, to)];
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) p[down ? y : x]! += Math.max(0, Math.min(g[y * W + x - d]!, g[y * W + x + d]!) - g[y * W + x]!);
+    // Against the mean over a piece round each place: the seams of a pale sky show less than those of what is below it.
+    const near = Math.round(side / 2);
+    const sums = new Float64Array(p.length + 1);
+    for (let i = 0; i < p.length; i++) sums[i + 1] = sums[i]! + p[i]!;
+    return p.map((v, i) => {
+      const [a, b] = [Math.max(0, i - near), Math.min(p.length, i + near + 1)];
+      return v / Math.max(1e-6, (sums[b]! - sums[a]!) / (b - a));
+    });
+  };
+  const side = Math.sqrt((W * H) / Math.max(1, opts.pieceCount));
+  /** The comb of n pieces that fits a profile best: where it starts and ends, and how well it fits (× the profile's mean, less for being off). */
+  const comb = (p: Float64Array, n: number, near = { from: 0, to: p.length }, reach: number = ALIGN.reach): { from: number; to: number; fit: number } => {
+    const len = p.length;
+    const cell = len / n;
+    const r = Math.max(1, Math.round(ALIGN.blur * cell));
+    const soft = Float64Array.from(p, (_, i) => {
+      let sum = 0;
+      for (let k = -r; k <= r; k++) sum += p[Math.max(0, Math.min(len - 1, i + k))]!;
+      return sum / (2 * r + 1);
+    });
+    const mean = soft.reduce((a, b) => a + b, 0) / len || 1;
+    let best = { ...near, fit: -1 };
+    for (let a = -reach; a <= reach + 1e-9; a += ALIGN.step)
+      for (let b = -reach; b <= reach + 1e-9; b += ALIGN.step) {
+        const [from, to] = [near.from + a * cell, near.to + b * cell];
+        let sum = 0;
+        for (let k = 1; k < n; k++) sum += soft[Math.max(0, Math.min(len - 1, Math.round(from + (k * (to - from)) / n)))]!;
+        const fit = (sum / (n - 1) / mean) * (1 - ALIGN.pull * ((from / cell) ** 2 + ((to - len) / cell) ** 2));
+        if (fit > best.fit) best = { from, to, fit };
+      }
+    return best;
+  };
+  const along = (down: boolean) => {
+    const across = down ? W : H;
+    const wide = Math.round(ALIGN.band * across);
+    const bands = [profile(down, 0, wide), profile(down, across - wide, across)];
+    const all = profile(down, 0, across);
+    // The counts to try: near the seams' own repeat, and the puzzle's grid either way round.
+    const exact = all.length / period(all, Math.max(4, Math.floor(0.65 * side)), Math.ceil(1.5 * side)).lag;
+    const counts = [...new Set([Math.floor(exact), Math.ceil(exact), ...(opts.grid ? [opts.grid.cols, opts.grid.rows] : [])])];
+    const tried = counts.filter((n) => n > 1 && Math.abs(n * side - all.length) < 0.35 * all.length).map((n) => ({ n, all: comb(all, n) }));
+    const best = tried.sort((a, b) => b.all.fit - a.all.fit)[0];
+    return best ? { n: best.n, ends: bands.map((p) => comb(p, best.n, best.all, ALIGN.lean)) } : null;
+  };
+  const [rows, cols] = [along(true), along(false)];
+  if (!rows || !cols) return null;
+  // The four sides through the combs' ends, each at the middle of its band.
+  const at = [ALIGN.band / 2, 1 - ALIGN.band / 2];
+  const line = (a: number, b: number, len: number) => ({ slope: (b - a) / ((at[1]! - at[0]!) * len), from: a - ((b - a) * at[0]!) / (at[1]! - at[0]!) });
+  const top = line(rows.ends[0]!.from, rows.ends[1]!.from, W);
+  const bottom = line(rows.ends[0]!.to, rows.ends[1]!.to, W);
+  const left = line(cols.ends[0]!.from, cols.ends[1]!.from, H);
+  const right = line(cols.ends[0]!.to, cols.ends[1]!.to, H);
+  /** Where a side across (y = from + slope × x) meets one down (x = from + slope × y). */
+  const meet = (u: typeof top, v: typeof top): Point => {
+    const y = (u.from + u.slope * v.from) / (1 - u.slope * v.slope);
+    return [v.from + v.slope * y, y];
+  };
+  const toPhoto = fitHomography(
+    [
+      [0, 0],
+      [W, 0],
+      [W, H],
+      [0, H],
+    ],
+    corners as Vec2[],
+  );
+  if (!toPhoto) return null;
+  return { corners: [meet(top, left), meet(top, right), meet(bottom, right), meet(bottom, left)].map((q) => applyH(toPhoto, q)), nX: cols.n, nY: rows.n };
+}
+
+/**
  * Counts rows and columns of an assembled puzzle and looks for gaps. `pieceCount` (from the box)
  * sets the search range; `grid` (the puzzle's known columns × rows) decides which way round the
  * count is reported, and a count within 1 of it is read at the grid's own count when the seams fit
- * that clearly better (gridCountFits). The count is never forced otherwise.
+ * that clearly better (gridCountFits). The count is never forced otherwise. `count`: columns and rows across and down the straightened
+ * picture as alignToSeams found them.
  */
 export function readAssembledGrid(
   cv: Cv,
   rgba: PixelBuffer,
   corners: Point[],
-  opts: { pieceCount: number; grid?: { cols: number; rows: number } | null },
+  opts: { pieceCount: number; grid?: { cols: number; rows: number } | null; count?: { nX: number; nY: number } },
 ): AssembledGrid | null {
   const rect = rectifyQuad(cv, rgba, 'RGBA', corners, { maxSide: 3000 });
   const { width: W, height: H, data } = rect;
@@ -443,6 +550,7 @@ export function readAssembledGrid(
       px[x] = px[x]! + Math.max(0, Math.min(g[y * W + x - R]!, g[y * W + x + R]!) - v);
       py[y] = py[y]! + Math.max(0, Math.min(g[(y - R) * W + x]!, g[(y + R) * W + x]!) - v);
     }
+  if (opts.count && straightSeams(g, W, H, opts.count.nX, opts.count.nY) > STRAIGHT.most) return null;
   // Search near the size a piece must have for the box's piece count (knob outlines also repeat,
   // at about a third of a piece, so an open search can lock onto them). A count off by up to
   // ~35 % either way is still found.
@@ -453,8 +561,8 @@ export function readAssembledGrid(
   let rowsExact = H / cy.lag;
   let cornersPx = corners;
   // Cells across and down the straightened picture (its own x and y, before any turn).
-  let nX = Math.round(W / cx.lag);
-  let nY = Math.round(H / cy.lag);
+  let nX = opts.count?.nX ?? Math.round(W / cx.lag);
+  let nY = opts.count?.nY ?? Math.round(H / cy.lag);
   // Report in the puzzle's own orientation when the grid is known and the photo is turned.
   if (opts.grid) {
     const asIs = Math.abs(Math.round(colsExact) - opts.grid.cols) + Math.abs(Math.round(rowsExact) - opts.grid.rows);
@@ -471,7 +579,7 @@ export function readAssembledGrid(
   // count is within 1 of it, the seams decide: an even comb of the grid's count, anchored at the
   // puzzle's edges, must fit them clearly better than one of the read count (gridCountFits).
   // Not when the puzzle may be cut off by the photo's edge: its outline then ends anywhere in a row.
-  if (opts.grid && !nearPhotoEdge(rgba, corners, GRID_EDGE_MARGIN * Math.sqrt(polyArea(corners.flat()) / Math.max(1, opts.pieceCount)))) {
+  if (!opts.count && opts.grid && !nearPhotoEdge(rgba, corners, GRID_EDGE_MARGIN * Math.sqrt(polyArea(corners.flat()) / Math.max(1, opts.pieceCount)))) {
     const [gX, gY] = turnedNow ? [opts.grid.rows, opts.grid.cols] : [opts.grid.cols, opts.grid.rows];
     if (gridCountFits(px, nX, gX, W / cx.lag, Math.max(R, m))) nX = gX;
     if (gridCountFits(py, nY, gY, H / cy.lag, Math.max(R, m))) nY = gY;
@@ -480,7 +588,7 @@ export function readAssembledGrid(
   const rows = turnedNow ? nX : nY;
 
   // Gaps: the table's colour from a ring just outside the puzzle.
-  const table = ringLab(rgba, corners);
+  const table = ringLab(rgba, corners, Math.sqrt(polyArea(corners.flat()) / (nX * nY)));
   const gaps: Array<[number, number]> = [];
   const gapsPx: Array<[number, number]> = [];
   const gapRect: Array<[number, number]> = [];
@@ -494,7 +602,7 @@ export function readAssembledGrid(
     corners as Vec2[],
   );
   /** The table's colour in each gap. */
-  const { empty: labs, ...counts } = table ? emptyCells(data, g, W, H, nX, nY, table) : { empty: new Map<number, Lab>(), sameLight: 0, unsure: 0 };
+  const { empty: labs, sameLight, unsure } = table ? emptyCells(data, g, W, H, nX, nY, table) : { empty: new Map<number, Lab>(), sameLight: 0, unsure: [] };
   for (let j = 0; j < nY; j++)
     for (let i = 0; i < nX; i++) {
       if (!labs.has(j * nX + i)) continue;
@@ -504,6 +612,7 @@ export function readAssembledGrid(
       gapRect.push([i, j]);
       if (toPhoto) gapsPx.push(applyH(toPhoto, [(i + 0.5) / nX, (j + 0.5) / nY]));
     }
+  const unsurePx = toPhoto ? unsure.map((n): [number, number] => applyH(toPhoto, [((n % nX) + 0.5) / nX, (Math.floor(n / nX) + 0.5) / nY])) : [];
   let gapSides: string[] = [];
   if (gapRect.length) {
     const sidesRect = holeSides(data, W, H, nX, nY, labs);
@@ -521,9 +630,50 @@ export function readAssembledGrid(
     gaps,
     gapsPx,
     gapSides,
-    ...counts,
+    sameLight,
+    unsure: unsure.length,
+    unsurePx,
   };
 }
+
+/**
+ * How much of the seams runs straight on through the middle of the pieces' sides (1: all of it, as in tiles, a cutting mat or a squared
+ * cloth). In a puzzle the seam leaves that line there and goes round a knob.
+ */
+function straightSeams(g: Float32Array, W: number, H: number, nX: number, nY: number): number {
+  const R = Math.max(2, Math.round(Math.min(W, H) / 700));
+  const shares = [true, false].map((down) => {
+    // Seams across the picture (`down`: one below the other), or down it: `len` along a piece's side, `wide` across the seam.
+    const [len, wide, along, seams, d] = down ? [W / nX, H / nY, nX, nY, R * W] : [H / nY, W / nX, nY, nX, R];
+    /** The darkest place on a short way across a line, on the mean of all pieces: `at` from the seam, `u` along the side (in pieces). */
+    const line = (at: number, us: number[]): number => {
+      let sum = 0;
+      for (let b = 1; b < seams; b++)
+        for (let a = 0; a < along; a++)
+          for (const u of us) {
+            let most = 0;
+            for (let o = (at - STRAIGHT.reach) * wide; o <= (at + STRAIGHT.reach) * wide; o++) {
+              const [p, q] = [Math.round((a + u) * len), Math.round(b * wide + o)];
+              const [x, y] = down ? [p, q] : [q, p];
+              if (x < R || y < R || x >= W - R || y >= H - R) continue;
+              const k = y * W + x;
+              most = Math.max(most, Math.min(g[k - d]!, g[k + d]!) - g[k]!);
+            }
+            sum += most;
+          }
+      return sum / ((seams - 1) * along * us.length);
+    };
+    const [mid, ends, none] = [line(0, STRAIGHT.mid), line(0, STRAIGHT.ends), line(0.5, STRAIGHT.ends)];
+    return ends - none > 0 ? (mid - none) / (ends - none) : 1;
+  });
+  return Math.min(...shares);
+}
+
+/**
+ * Where along a piece's side the seams are looked at, how far off their line (in pieces), and the most that may run straight on: squared nets
+ * have 1.00 both ways, real and drawn puzzles 0.1 at most one way (40 photos and pictures, 389 changed copies of them and 128 drawn ones).
+ */
+const STRAIGHT = { mid: [0.45, 0.5, 0.55], ends: [0.1, 0.15, 0.2, 0.8, 0.85, 0.9], reach: 0.1, most: 0.6 };
 
 type Lab = [number, number, number];
 
@@ -531,7 +681,8 @@ interface EmptyCells {
   /** By number: the table's colour in each. */
   empty: Map<number, Lab>;
   sameLight: number;
-  unsure: number;
+  /** By number: those that may be empty. */
+  unsure: number[];
 }
 
 /**
@@ -541,8 +692,11 @@ interface EmptyCells {
  * 2. or two cells side by side are plain, in a lighter or darker shade of the table (HOLE), and have no seam between them: the light on a
  *    table differs by up to 20 levels of L from one end of a puzzle to the other. One such cell alone can be a piece (15 of 1,313 loose
  *    pieces of the owner's skyline puzzle are as plain and as near the table's tint): it is empty when it has the colour of a hole near it, or
- *    the one that the table round the puzzle has at that place, and nothing beside it looks like it;
- * 3. or the table runs on into it from an empty cell beside it, with no seam between them.
+ *    the one that the table round the puzzle has at that place, and nothing beside it looks like it. Less unlike will do in a plain sky, whose
+ *    pieces are like each other. The same for two side by side when the seam between them isn't clear (else they may be empty, `unsure`);
+ * 3. or the table runs on into it from an empty cell beside it, with no seam between them (it may be empty, `unsure`, when that isn't clear);
+ * 4. and one that is not much off that colour, nearer to it than all the pieces beside it, may be empty (`unsure`); beside a hole also one
+ *    that has it, for all the seam between them.
  */
 function emptyCells(
   data: Uint8ClampedArray,
@@ -551,7 +705,7 @@ function emptyCells(
   H: number,
   nX: number,
   nY: number,
-  { lab: tableLab, bright, through }: Ring,
+  { lab: tableLab, bright, through, grain }: Ring,
 ): EmptyCells {
   const cw = W / nX;
   const ch = H / nY;
@@ -584,74 +738,152 @@ function emptyCells(
   const bar = Math.max(1, Math.round(HOLE.bar * Math.min(cw, ch)));
   const clampX = (x: number) => Math.max(0, Math.min(W - 1, x));
   const clampY = (y: number) => Math.max(0, Math.min(H - 1, y));
-  const runsOn = (i: number, j: number, di: number, dj: number): boolean => {
+  /**
+   * The most that the brightness changes `within` a short way, along each of these lines from one cell's middle to that of the one beside or
+   * below it, side by side.
+   */
+  const changes = (i: number, j: number, di: number, dj: number): number[] => {
     const len = di ? cw : ch;
     const back = Math.max(2, Math.round(HOLE.within * len));
-    let clean = 0;
+    const out: number[] = [];
     for (let o = -0.3; o < 0.301; o += 0.06) {
       const x0 = (i + 0.5 + (dj ? o : 0)) * cw;
       const y0 = (j + 0.5 + (di ? o : 0)) * ch;
       const v: number[] = [];
       let step = 0;
-      for (let t = 0; t <= len && step <= HOLE.step; t++) {
+      for (let t = 0; t <= len; t++) {
         const x = Math.round(x0 + di * t);
         const y = Math.round(y0 + dj * t);
         let sum = 0;
         for (let k = -bar; k <= bar; k++) sum += g[clampY(y + (di ? k : 0)) * W + clampX(x + (dj ? k : 0))]!;
-        v.push(sum / (2 * bar + 1));
-        if (t >= back) step = Math.max(step, Math.abs(v[t]! - v[t - back]!));
+        const n = v.push(sum / (2 * bar + 1)) - 1;
+        if (n >= back) step = Math.max(step, Math.abs(v[n]! - v[n - back]!));
       }
-      if (step <= HOLE.even) return true;
-      if (step <= HOLE.step && ++clean >= HOLE.lines) return true;
+      out.push(step);
     }
-    return false;
+    return out;
+  };
+  const inOrder = (v: number[]) => [...v].sort((a, b) => a - b);
+  // A seam shows less in a blurred, a small or a dark photo: how much, half of the puzzle's seams tell, from a part of them.
+  const some: number[] = [];
+  const every = Math.max(1, Math.floor((nX * nY) / HOLE.sample));
+  for (let n = 0; n < nX * nY; n += every) {
+    const [i, j] = [n % nX, Math.floor(n / nX)];
+    if (i < nX - 1) some.push(inOrder(changes(i, j, 1, 0))[HOLE.lines - 1]!);
+    if (j < nY - 1) some.push(inOrder(changes(i, j, 0, 1))[HOLE.lines - 1]!);
+  }
+  // But the table itself has a grain, and a dark photo its noise.
+  const step = Math.min(HOLE.step, Math.max(HOLE.ofSeams * median(some), HOLE.ofGrain * grain));
+  /** On how many of the lines there is no seam (one that is quite even counts for HOLE.lines), and whether on none of those in the middle. */
+  const freeLines = (i: number, j: number, di: number, dj: number): { free: number; middle: boolean } => {
+    const c = changes(i, j, di, dj);
+    const free = c.filter((v) => v <= step).length;
+    const even = Math.min(...c) <= (HOLE.even / HOLE.step) * step;
+    return { free: even ? Math.max(HOLE.lines, free) : free, middle: c.slice(...HOLE.middle).every((v) => v <= step) };
   };
   /** The cells beside a cell. */
   const beside = (n: number): number[] => {
     const [i, j] = [n % nX, Math.floor(n / nX)];
     return [i > 0 ? n - 1 : -1, i < nX - 1 ? n + 1 : -1, n - nX, j < nY - 1 ? n + nX : -1].filter((m) => m >= 0);
   };
-  const seams = new Map<number, boolean>();
-  /** Whether the table runs on from a cell to one beside it. */
-  const open = (n: number, m: number): boolean => {
+  const off = (n: number, m: number) => deltaE(looks[n]!.lab, looks[m]!.lab);
+  const known = new Map<number, ReturnType<typeof freeLines>>();
+  /** The free lines between two cells side by side. */
+  const between = (n: number, m: number): ReturnType<typeof freeLines> => {
     const [a, b] = [Math.min(n, m), Math.max(n, m)];
     const key = 2 * a + (b - a === 1 ? 0 : 1);
-    let is = seams.get(key);
-    if (is === undefined) seams.set(key, (is = runsOn(a % nX, Math.floor(a / nX), b - a === 1 ? 1 : 0, b - a === 1 ? 0 : 1)));
-    return is;
+    let lines = known.get(key);
+    if (!lines) known.set(key, (lines = freeLines(a % nX, Math.floor(a / nX), b - a === 1 ? 1 : 0, b - a === 1 ? 0 : 1)));
+    return lines;
   };
-  const off = (n: number, m: number) => deltaE(looks[n]!.lab, looks[m]!.lab);
-  // 1.
+  /** Half of the cells beside two look the same, but behind a seam: they may lie in a plain sky in the table's colour. */
+  const inSky = (n: number, m: number): boolean => {
+    const round = [n, m].flatMap((q) => beside(q).flatMap((k) => (k === n || k === m ? [] : [off(q, k) < HOLE.same && between(q, k).free < HOLE.lines])));
+    return round.filter(Boolean).length >= HOLE.sky * round.length;
+  };
+  /**
+   * Whether the table runs on from a cell to one beside it. A pale piece beside a hole can show no seam on a few lines, where the light falls
+   * on its cut side, and so can two pieces of a sky: when the colours differ a little, most lines must be free, and in such a sky most of them
+   * or those in the middle, where two pieces have a knob between them.
+   */
+  const open = (n: number, m: number): boolean => {
+    const { free, middle } = mayRunOn(n, m) ? between(n, m) : { free: 0, middle: false };
+    return free >= HOLE.linesOff || (free >= HOLE.lines && off(n, m) <= HOLE.runsOn[0] && (middle || !inSky(n, m)));
+  };
+  /** …or may do so: on a few lines. */
+  const mayRunOn = (n: number, m: number): boolean => off(n, m) <= HOLE.runsOn[1] && between(n, m).free >= HOLE.lines;
+  // 1. (One that nothing beside it looks like is left for later.)
   const empty = new Map<number, Lab>();
   const unsure = new Set<number>();
+  const single = new Set<number>();
   for (const n of clear.keys()) {
     const same = beside(n).filter((m) => clear.has(m) || off(n, m) < HOLE.same);
-    if (!same.length || same.some((m) => open(n, m))) empty.set(n, tableLab);
+    if (!same.length) single.add(n);
+    else if (same.some((m) => open(n, m))) empty.set(n, tableLab);
     else unsure.add(n);
   }
-  const sameLight = empty.size;
   // 2.
   const plain = looks.map((c, n) => empty.has(n) || (!unsure.has(n) && c.sd <= HOLE.sd && c.share >= HOLE.share && like(c, 0)));
   const paired = looks.flatMap((_, n) => (plain[n] && !empty.has(n) && beside(n).some((m) => plain[m] && open(n, m)) ? [n] : []));
   for (const n of paired) empty.set(n, looks[n]!.lab);
   const far = (n: number, m: number) => Math.hypot((n % nX) - (m % nX), Math.floor(n / nX) - Math.floor(m / nX));
-  const alone = looks.flatMap((_, n) => {
-    if (!plain[n] || empty.has(n) || beside(n).some((m) => empty.has(m) || off(n, m) < HOLE.apart)) return [];
-    const near = [...empty.keys()].sort((a, b) => far(n, a) - far(n, b)).slice(0, HOLE.near);
+  /** How far a colour is from the table's at a cell: in the holes nearest to it, and as it is round the puzzle there. */
+  const offTable = (n: number, lab: Lab): number => {
+    const near = [...empty.keys()]
+      .filter((m) => m !== n)
+      .sort((a, b) => far(n, a) - far(n, b))
+      .slice(0, HOLE.near);
     const table = [...near.map((m) => looks[m]!.lab), ...through(((n % nX) + 0.5) / nX, (Math.floor(n / nX) + 0.5) / nY)];
-    return table.some((v) => deltaE(v, looks[n]!.lab) <= HOLE.asNear) ? [n] : [];
-  });
-  for (const n of alone) empty.set(n, looks[n]!.lab);
+    return Math.min(Infinity, ...table.map((v) => deltaE(v, lab)));
+  };
+  /**
+   * Whether a cell is unlike all those beside it (but one, maybe): a little will do when these are like each other, as in a plain sky, or when
+   * it has just the table's colour.
+   */
+  const unlike = (n: number, but?: number): boolean => {
+    const round = beside(n).filter((m) => !empty.has(m) && m !== but);
+    const least = Math.min(...round.map((m) => off(n, m)));
+    if (least >= HOLE.apart) return true;
+    if (least < HOLE.apartInSky) return false;
+    if (round.every((m) => round.every((k) => off(m, k) <= HOLE.alike * least))) return true;
+    const { lab } = looks[n]!;
+    return Math.min(deltaE(lab, tableLab), offTable(n, lab)) <= HOLE.just;
+  };
+  const alone = looks.flatMap((c, n) =>
+    !empty.has(n) && unlike(n) && (single.has(n) || (plain[n] && !beside(n).some((m) => empty.has(m)) && offTable(n, c.lab) <= HOLE.asNear)) ? [n] : [],
+  );
+  // So are two side by side, when the table may run on between them. Else these may be empty.
+  const two: number[] = [];
+  for (const n of looks.keys())
+    for (const m of plain[n] && !empty.has(n) ? beside(n) : []) {
+      if (!plain[m] || empty.has(m) || !mayRunOn(n, m)) continue;
+      if (unlike(n, m) && unlike(m, n) && [n, m].every((q) => offTable(q, looks[q]!.lab) <= HOLE.asNear)) two.push(n);
+      else unsure.add(n);
+    }
+  for (const n of [...alone, ...two]) empty.set(n, single.has(n) ? tableLab : looks[n]!.lab);
+  for (const n of single) if (!empty.has(n)) unsure.add(n);
   // 3.
   const todo = [...empty.keys()];
   for (let n = todo.pop(); n !== undefined; n = todo.pop())
     for (const m of beside(n)) {
-      if (empty.has(m) || !like(looks[m]!, 1) || !open(n, m)) continue;
-      empty.set(m, looks[m]!.lab);
-      unsure.delete(m);
-      todo.push(m);
+      if (empty.has(m) || !like(looks[m]!, 1) || !mayRunOn(n, m)) continue;
+      if (open(n, m)) {
+        empty.set(m, looks[m]!.lab);
+        todo.push(m);
+      } else unsure.add(m);
     }
-  return { empty, sameLight, unsure: unsure.size };
+  for (const n of unsure) if (empty.has(n)) unsure.delete(n);
+  // 4.
+  for (const [n, c] of looks.entries()) {
+    if (empty.has(n) || unsure.has(n) || c.sd > HOLE.maybeSd || c.share < HOLE.share || !like(c, 1)) continue;
+    const round = beside(n);
+    const own = offTable(n, c.lab);
+    // Beside a hole only its colour counts: in a blurred photo a hole's shadow can look like a seam.
+    if (round.some((m) => empty.has(m))) {
+      if (own <= HOLE.asNear) unsure.add(n);
+    } else if (own <= HOLE.maybeNear && round.every((m) => off(n, m) >= HOLE.maybeApart && offTable(n, looks[m]!.lab) >= own + HOLE.maybeApart)) unsure.add(n);
+  }
+  return { empty, sameLight: [...clear.keys()].filter((n) => empty.has(n)).length, unsure: [...unsure] };
 }
 
 /** The look of a cell's middle. */
@@ -701,19 +933,48 @@ const HOLE = {
    * No seam: along at least this many of 11 lines the brightness (a mean over a bar of ± `bar` × a cell across the way) never changes by more
    * than `step` levels `within` this share of a cell, or along one by no more than `even`. Between two holes it mostly changes by 1 to 3,
    * between two pieces by 17 or more in 99 of 100 pairs (6 of the 7,191 have no more than 10, none has an even line), and by 19 or more in
-   * all 400 pairs of bright ones.
+   * all 400 pairs of bright ones. Both are less where half of the puzzle's seams (measured on about 2 × `sample` of them) change it by so
+   * little that `ofSeams` × that is less than `step`: blurred by 3 px, 1 to 2 between holes and 13 at half of the seams, 4 at 99 of 100. But no
+   * less than `ofGrain` × what it changes on the table beside the puzzle: between two holes it is as much.
    */
   lines: 2,
   step: 10,
   even: 4,
+  ofSeams: 0.22,
+  ofGrain: 1.3,
+  sample: 200,
   within: 0.036,
   bar: 0.08,
   /** Two cells look the same: ΔE below this. A real hole is further from a piece that isn't in the table's own colour. */
   same: 4,
+  /**
+   * No seam between two cells: these many lines are enough when their colours are no further apart than the first (ΔE; half of the pairs of
+   * holes are within 1, 95 % within 4), and up to the second `linesOff` of them. A pale piece beside a hole has 5 free lines at most, and is
+   * 4.3 off or more where it has `lines` (13 such pairs on pictures of a sky with holes in it). And two pieces of a sky can have 4 of them
+   * where the light comes along the seam: as many as `linesOff`, too, or all these in the `middle`, when at least the share `sky` of the cells
+   * beside the two looks the same as they do, but behind a seam. (IMG_9244 with its upper half in the table's colour: 4 pieces taken for
+   * holes, then none.)
+   */
+  runsOn: [3, 8] as const,
+  linesOff: 6,
+  sky: 0.5,
+  middle: [3, 8] as const,
   /** One alone: this far from the colour of the cells beside it (ΔE), and this near that of one of the so many nearest holes, or of the table there. */
   apart: 15,
   near: 5,
   asNear: 3.5,
+  /**
+   * In a plain sky only this far: where the pieces beside it are no more unlike each other than this × what the cell is unlike them. (On 6
+   * drawn skies whose 3,360 pieces have the colours of the owner's loose ones, in a smooth order: 32 of 36 holes found, and 2 pieces taken for
+   * one. With 0.5 it was 17 and 2.) And also only this far where it is this near the table's colour.
+   */
+  apartInSky: 5,
+  alike: 1.5,
+  just: 2,
+  /** It may be one: this plain, this near the table's colour, and so much nearer to it than each cell beside it, and that far from those. */
+  maybeSd: 6,
+  maybeNear: 6,
+  maybeApart: 3,
 };
 
 /**
@@ -815,11 +1076,33 @@ const GAP_SD = 12;
 const GAP_PIXEL_DELTA_E = 15;
 const GAP_SHARE = 0.55;
 
+/** The most that the brightness changes HOLE.within of a cell, on a line half a cell long through (x, y), each place the mean over a short bar. */
+function changeAlong(rgba: PixelBuffer, x: number, y: number, dx: number, dy: number, cell: number): number {
+  const bar = Math.max(1, Math.round(HOLE.bar * cell));
+  const back = Math.max(2, Math.round(HOLE.within * cell));
+  const v: number[] = [];
+  let step = 0;
+  for (let t = -0.25 * cell; t <= 0.25 * cell; t++) {
+    let sum = 0;
+    for (let k = -bar; k <= bar; k++) {
+      const px = Math.max(0, Math.min(rgba.width - 1, Math.round(x + dx * t - dy * k)));
+      const py = Math.max(0, Math.min(rgba.height - 1, Math.round(y + dy * t + dx * k)));
+      const p = py * rgba.stride + px * 4;
+      sum += 0.299 * rgba.data[p]! + 0.587 * rgba.data[p + 1]! + 0.114 * rgba.data[p + 2]!;
+    }
+    const n = v.push(sum / (2 * bar + 1)) - 1;
+    if (n >= back) step = Math.max(step, Math.abs(v[n]! - v[n - back]!));
+  }
+  return step;
+}
+
 interface Ring {
   /** The table's median colour. */
   lab: Lab;
   /** How bright it gets (L; 9 of 10 places are less bright). */
   bright: number;
+  /** Its grain, and the photo's noise on it: the most that the brightness changes in a short way, as emptyCells looks for seams. */
+  grain: number;
   /**
    * Its colour at a place of the puzzle (0–1 across and down), were there a hole: from what is left and right of it, and from what is above
    * and below, where the photo shows both. The light can fall off either way.
@@ -827,12 +1110,13 @@ interface Ring {
   through: (u: number, v: number) => Lab[];
 }
 
-/** The table round the puzzle, in a ring 2–5 % of its size outside its corners. */
-function ringLab(rgba: PixelBuffer, c: Point[]): Ring | null {
+/** The table round the puzzle, in a ring 2–5 % of its size outside its corners. `cell`: a piece's side (px). */
+function ringLab(rgba: PixelBuffer, c: Point[], cell: number): Ring | null {
   const cx = (c[0]![0] + c[1]![0] + c[2]![0] + c[3]![0]) / 4;
   const cy = (c[0]![1] + c[1]![1] + c[2]![1] + c[3]![1]) / 4;
   type Seen = { rgb: [number, number, number]; e: number; t: number };
   const seen: Seen[] = [];
+  const ways: Array<Seen & { x: number; y: number; along: Point }> = [];
   for (let e = 0; e < 4; e++) {
     const a = c[e]!;
     const b = c[(e + 1) % 4]!;
@@ -842,7 +1126,10 @@ function ringLab(rgba: PixelBuffer, c: Point[]): Ring | null {
         const y = Math.round(cy + (a[1] + t * (b[1] - a[1]) - cy) * f);
         if (x < 0 || y < 0 || x >= rgba.width || y >= rgba.height) continue;
         const k = y * rgba.stride + x * 4;
-        seen.push({ rgb: [rgba.data[k]!, rgba.data[k + 1]!, rgba.data[k + 2]!], e, t });
+        const rgb: Seen['rgb'] = [rgba.data[k]!, rgba.data[k + 1]!, rgba.data[k + 2]!];
+        seen.push({ rgb, e, t });
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        ways.push({ rgb, e, t, x, y, along: [(b[0] - a[0]) / len, (b[1] - a[1]) / len] });
       }
   }
   if (seen.length < 20) return null;
@@ -852,11 +1139,21 @@ function ringLab(rgba: PixelBuffer, c: Point[]): Ring | null {
   };
   const lab = usual(seen);
   // Only what has the table's tint: not the floor, nor a thing lying there.
-  const light = seen.map((q) => rgbToLab(...q.rgb)).filter((q) => Math.hypot(q[1] - lab[1], q[2] - lab[2]) <= HOLE.tint);
+  const isTable = (rgb: Seen['rgb']) => {
+    const q = rgbToLab(...rgb);
+    return Math.hypot(q[1] - lab[1], q[2] - lab[2]) <= HOLE.tint;
+  };
+  const light = seen.filter((q) => isTable(q.rgb)).map((q) => rgbToLab(...q.rgb));
   const L = light.map((q) => q[0]).sort((p, q) => p - q);
+  // Wood has its grain one way only: as it is above and below the puzzle, or left and right of it, whichever is more.
+  const grains = [0, 1].map((way) => {
+    const steps = ways.filter((q) => q.e % 2 === way && isTable(q.rgb)).map(({ x, y, along: [dx, dy] }) => changeAlong(rgba, x, y, dx, dy, cell));
+    return steps.sort((p, q) => p - q)[steps.length >> 1] ?? 0;
+  });
   return {
     lab,
     bright: L[Math.floor(0.9 * L.length)] ?? lab[0],
+    grain: Math.max(...grains),
     through: (u, v) => {
       const [above, right, below, left] = [u, v, 1 - u, 1 - v].map((at, e) => {
         const near = seen.filter((q) => q.e === e && Math.abs(q.t - Math.max(0.1, Math.min(0.9, at))) <= 0.05);

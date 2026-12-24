@@ -1,4 +1,12 @@
-# M10, part 10: missed holes, a coin, bare table (and M10 parts 1–9, M9 parts 1–6, M8 parts 1, 3 and 4, M7, M6, M5, still to check)
+# M10, part 11: a finished puzzle with a big pale sky (and M10 parts 1–10, M9 parts 1–6, M8 parts 1, 3 and 4, M7, M6, M5, still to check)
+
+**New in M10 part 11:** the app now recognises a **finished (or nearly finished) puzzle with a big pale sky**, as your skyline puzzle will have. Until now it took such a sky for your table: for the app the puzzle ended below the sky, so it read the photo as one of loose pieces. Now it looks for the **net of seams** between the pieces. Your table is smooth over wide stretches, but in a puzzle there is a seam at every piece, whatever its colour.
+
+**How I tested it:** I have no photo of your finished skyline puzzle, so I painted a pale sky onto your 4 photos of *The Kiss* (26 test pictures; they stay on your Mac). The version before recognised none of the 26. This one reads **all 26** as 28 × 36. Your 4 photos are read as before, and none of your 26 other photos is taken for a finished puzzle.
+
+**Missing pieces in the sky:** the app finds nearly all of them now, also a single one. Where it can't be sure, it says so and marks the spot with a **dashed yellow square** ("Can't tell") when you tap **See photo**, so you know where to look. **Loose pieces lying in the holes** are noticed more reliably, too. Then the app doesn't save the empty spots, because it can't see the ones under them.
+
+**Good to know:** leave **a hand's width of table** all round the puzzle in the photo. On a table with strong lines (planks, tiles, a checked cloth) a puzzle with a pale sky may still not be recognised.
 
 **New in M10 part 10:** three small leftovers. **1. The holes of a nearly finished puzzle.** On your photo of *The Kiss* with many pieces out (IMG_9244), 161 holes can be seen. The app found only about 90 of them, because your table is greyer or brighter in some holes than beside the puzzle. Now it finds **152 of the 161**, 4 more that are half covered, and none that isn't a hole. This matters more than I had thought: a hole that the app misses counts as filled, no leftover piece is offered for it, and after a second photo the app could even mark a leftover piece as "in the puzzle". On your other photos of the puzzle nothing changed: the same 21 holes, and none on the finished one.
 
@@ -79,6 +87,17 @@ These steps are for version **{version}** (Settings shows the version).
 ## Get ready
 1. If a banner says a new version is ready, tap **Reload** first, then open this 🧪 Test tab again.
 2. Lay your leftover pieces on the table, then open *The Kiss* → **Scan pieces** → take an **overview photo** (the live view compares the camera with your newest scan photo, so the pieces must still lie where they were photographed). The pieces under **Pieces** should show their spots among your holes, as in M4.
+
+## M10 part 11: a finished puzzle with a big pale sky
+**Tap "Whole table" above the big button before every photo here:** after the first photo the app changes to Close-ups by itself.
+1. Use *The Kiss* (finished or nearly finished; if it has no holes, take 5 pieces out, two of them side by side). Take all loose pieces **off the puzzle**, and see that about a hand's width of table shows all round it.
+2. Open *The Kiss*, then the **Picture** tab, and tap **Photograph the puzzle so far**. Take one photo of the whole puzzle from straight above.
+3. Read the card. Does it say **"Finished puzzle: 28 across × 36 down"**, and is its number of gaps about the number of your holes?
+4. Tap **See photo** and zoom in. Is there a red square on nearly every hole, and none on a piece? If you see **dashed yellow squares**, are those spots really hard to tell?
+5. Now put **2 loose pieces into the holes**, just lying there, not pressed in. Take another photo in the same way. Does the card say that loose pieces lie in the holes or on the puzzle, and that the empty spots were **not saved**?
+6. Take the 2 pieces out again and take one last photo, so that the right spots are saved.
+7. **When your skyline puzzle is finished, or nearly:** do steps 1 to 4 with it. That is what this part is for. Does the card say "Finished puzzle" with the right number of pieces across and down?
+8. Send me a screenshot when a finished puzzle isn't recognised, and of any red square that is on a piece.
 
 ## M10 part 10: missed holes, a coin, bare table
 **Tap "Whole table" above the big button before every photo here:** after the first photo the app changes to Close-ups by itself.

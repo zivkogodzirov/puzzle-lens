@@ -92,6 +92,8 @@ export interface FinishedCheck {
   gapSides: string[];
   /** Spots that look like the table and like the piece beside them (a plain sky): the app can't tell if a piece is missing there. */
   unsure?: number;
+  /** Their centres in preview px. */
+  unsurePreview?: Array<[number, number]>;
   gapsPreview: Array<[number, number]>;
   /** The puzzle's 4 corners in preview px. */
   cornersPreview: Array<[number, number]>;
@@ -100,6 +102,8 @@ export interface FinishedCheck {
   // M10 fix (review 2026-11-11): the gaps under pieces lying on the puzzle can't be seen.
   /** Pieces lying on the puzzle (scanFreePixels.piecesOnPuzzle): with some, its gaps are not all saved as its empty spots. */
   onPuzzle?: number;
+  /** One or more lie in its holes for sure (M10 part 11): then they aren't saved either. */
+  inHoles?: boolean;
 }
 
 export type FreeScanReply = ScanMarkerlessResult & {

@@ -2,18 +2,20 @@
  * The reader worker's marker-free scan after decoding (src/cv/scanFreePixels.ts): when it scans a
  * photo again (without a stale scale hint, at the other zoom), the finished-puzzle check before
  * those retries, and the count of loose pieces beside a finished puzzle (2026-11-10), found again
- * at the puzzle's own scale when the scan settled far from it. The scan itself (scanMarkerless),
- * that one detection (findPiecesAt) and the seam reading are mocked here, so only these decisions
- * are tested; cv-real-scan-hint.test.ts runs them on the owner's photos.
+ * at the puzzle's own scale when the scan settled far from it; and when a finished puzzle is looked for
+ * by its seams (M10 part 11). The scan itself (scanMarkerless), that one detection (findPiecesAt), the
+ * seam reading, the net of seams and what lies on a puzzle are mocked here, so only these decisions are
+ * tested; cv-real-scan-hint.test.ts and cv-real-nearly-finished.test.ts run them on the owner's photos.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssembledGrid } from '../../src/cv/assembledGrid';
 import type { Cv } from '../../src/cv/loadCv';
-import type { FoundPiece, FoundRegion } from '../../src/cv/pieceFinder';
+import type { FoundPiece, FoundRegion, KnownPuzzle } from '../../src/cv/pieceFinder';
 import type { ScanMarkerlessOptions, ScanMarkerlessResult } from '../../src/cv/scanMarkerless';
 import type { TableModel } from '../../src/project/types';
 
-type FindAt = { pxPerMm: number; zoom: number; table: TableModel | null; pieceAreaMm2: number };
+type FindAt = { pxPerMm: number; zoom: number; table: TableModel | null; pieceAreaMm2: number; puzzle?: KnownPuzzle };
+type Corners = Array<[number, number]>;
 const mocks = vi.hoisted(() => ({
   scan: [] as Array<(o: ScanMarkerlessOptions) => ScanMarkerlessResult>,
   calls: [] as ScanMarkerlessOptions[],
@@ -21,6 +23,15 @@ const mocks = vi.hoisted(() => ({
   /** One detection at a given scale (findPiecesAt): what it was asked, and the pieces it finds. */
   findAt: [] as FindAt[],
   foundAt: [] as FoundPiece[],
+  /** The corners that the net of seams gives, how often it was asked, and the count that fits the seams there. */
+  net: null as Corners | null,
+  netAsked: 0,
+  count: { nX: 36, nY: 28 },
+  /** What an outline on the puzzle is, by its first number, and whether something lies in the holes for sure. */
+  on: (_x: number): 'in a hole' | 'on the print' | null => 'on the print',
+  filled: false,
+  /** By columns × rows: how many lines between two pieces go on beyond the top, right, bottom and left side. */
+  beyond: {} as Record<string, [number, number, number, number]>,
 }));
 vi.mock('../../src/cv/scanMarkerless', async (orig) => ({
   ...(await orig<typeof import('../../src/cv/scanMarkerless')>()),
@@ -37,9 +48,29 @@ vi.mock('../../src/cv/scanMarkerless', async (orig) => ({
 }));
 vi.mock('../../src/cv/assembledGrid', async (orig) => ({
   ...(await orig<typeof import('../../src/cv/assembledGrid')>()),
-  puzzleQuad: (_cv: unknown, _rgba: unknown, outline: number[]) => [[outline[0]!, outline[1]!]],
-  readAssembledGrid: (_cv: unknown, _rgba: unknown, q: Array<[number, number]>) => mocks.grid?.(q.flat()) ?? null,
+  puzzleQuad: (_cv: unknown, _rgba: unknown, o: number[]) => [0, 2, 4, 6].map((i) => [o[i]!, o[i + 1]!]),
+  readAssembledGrid: (_cv: unknown, _rgba: unknown, q: Corners) => mocks.grid?.(q.flat()) ?? null,
+  alignToSeams: (_cv: unknown, _rgba: unknown, corners: Corners) => ({ corners, ...mocks.count }),
 }));
+vi.mock('../../src/cv/puzzleNet', () => ({
+  puzzleByNet: () => {
+    mocks.netAsked++;
+    return mocks.net;
+  },
+}));
+vi.mock('../../src/cv/onPuzzle', () => ({
+  linesBeyond: (_rgba: unknown, { cols, rows }: { cols: number; rows: number }) => mocks.beyond[`${cols}x${rows}`] ?? [0, 0, 0, 0],
+  onPuzzle: () => ({ loose: (o: number[]) => mocks.on(o[0]!), places: () => PLACES, filled: () => mocks.filled }),
+}));
+/** Where something may lie on the puzzle. */
+const PLACES = [
+  [
+    [1000, 1000],
+    [1100, 1000],
+    [1100, 1100],
+    [1000, 1100],
+  ],
+];
 
 const { gridPxPerMm, loosePiecesBeside, piecesOnPuzzle, scanFreePixels } = await import('../../src/cv/scanFreePixels');
 
@@ -115,6 +146,7 @@ const GRID: AssembledGrid = {
   gapSides: [],
   sameLight: 0,
   unsure: 0,
+  unsurePx: [],
 };
 const ROW = {
   id: 'a',
@@ -134,6 +166,12 @@ beforeEach(() => {
   mocks.grid = null;
   mocks.findAt = [];
   mocks.foundAt = [];
+  mocks.net = null;
+  mocks.netAsked = 0;
+  mocks.count = { nX: 36, nY: 28 };
+  mocks.on = () => 'on the print';
+  mocks.filled = false;
+  mocks.beyond = {};
 });
 
 describe('scanning again without a stale scale hint', () => {
@@ -316,6 +354,107 @@ describe('the finished-puzzle check comes before the retries', () => {
   });
 });
 
+describe('a finished puzzle found by its seams, whatever its colours (M10 part 11)', () => {
+  const NET = GRID.cornersPx.map(([x, y]): [number, number] => [x + 1, y]);
+  /** Read at the net's corners, not where the scan's joined area ends. */
+  const byNet = (g: AssembledGrid | null) => (q: number[]) => (q[0] === NET[0]![0] ? g : null);
+  const odd = (n: number) => Array.from({ length: n }, (): FoundRegion => ({ kind: 'object', outlineImg: square(500, 500, 200), outlineMm: [], areaMm2: 0 }));
+
+  it('a photo of the puzzle: before the scan, which isn’t needed then; its loose pieces are found at its own scale', () => {
+    mocks.net = NET;
+    mocks.grid = byNet(GRID);
+    mocks.foundAt = [piece({}, [3980, 500])];
+    const { r, finished, looseFound } = scanFreePixels(cv, rgba, { ...base, catalog: [ROW], scaleHint: stale, ofPuzzle: true });
+    expect(mocks.calls).toHaveLength(0);
+    expect(finished).toBe(GRID);
+    expect(looseFound).toEqual(mocks.foundAt);
+    expect(mocks.findAt.map((o) => [o.pxPerMm, o.puzzle?.places])).toEqual([[gridPxPerMm(GRID, 18.6), PLACES]]);
+    // Nothing to place on the table, and no scale for the next photo.
+    expect([r.registered, r.pieces, r.pxPerMm]).toEqual([false, [], null]);
+  });
+
+  it('…and scanned as usual when it isn’t found so, or not as the grid that was chosen', () => {
+    for (const grid of [null, { ...GRID, cols: 40, rows: 25 }]) {
+      mocks.net = NET;
+      mocks.netAsked = 0;
+      mocks.grid = (q) => (q[0] === NET[0]![0] ? grid : GRID);
+      mocks.calls = [];
+      mocks.scan = [() => result({ clean: 8, regions: [PUZZLE], tag: 'scan' })];
+      const { r, finished } = scanFreePixels(cv, rgba, { ...base, ofPuzzle: true });
+      expect(mocks.calls).toHaveLength(1);
+      expect(finished).toBe(GRID);
+      expect(tags(r)).toEqual(['tag.scan']);
+      expect(mocks.netAsked).toBe(1);
+    }
+  });
+
+  it('a photo to scan pieces: only after the scan, where it saw a big joined area or many odd things, as a pale sky’s pieces are', () => {
+    mocks.net = NET;
+    mocks.grid = byNet(GRID);
+    mocks.scan = [() => result({ clean: 8, regions: odd(24) })];
+    expect(scanFreePixels(cv, rgba, base).finished).toBeNull();
+    expect(mocks.netAsked).toBe(0);
+    for (const regions of [odd(25), [PUZZLE]]) {
+      mocks.scan = [() => result({ clean: 8, regions, pxPerMm: gridPxPerMm(GRID, 18.6) })];
+      expect(scanFreePixels(cv, rgba, base).finished).toBe(GRID);
+    }
+  });
+
+  it('not when it is found by its colours, as the grid that was chosen', () => {
+    mocks.net = NET;
+    mocks.grid = () => GRID;
+    mocks.scan = [() => result({ clean: 8, regions: [PUZZLE] })];
+    expect(scanFreePixels(cv, rgba, base).finished).toBe(GRID);
+    expect(mocks.netAsked).toBe(0);
+  });
+
+  it('read by its colours at another count than its grid’s, and by its seams at the grid’s: that one', () => {
+    mocks.net = NET;
+    const short = { ...GRID, rows: 27 };
+    mocks.grid = (q) => (q[0] === NET[0]![0] ? GRID : short);
+    mocks.scan = [() => result({ clean: 8, regions: [PUZZLE] })];
+    expect(scanFreePixels(cv, rgba, base).finished).toBe(GRID);
+    mocks.net = null;
+    mocks.scan = [() => result({ clean: 8, regions: [PUZZLE] })];
+    expect(scanFreePixels(cv, rgba, base).finished).toBe(short);
+  });
+
+  it('looked for once, however often the photo is scanned', () => {
+    mocks.scan = [() => result({ clean: 1, regions: odd(30) }), () => result({ clean: 2, regions: odd(30) }), () => result({ clean: 3, regions: odd(30) })];
+    scanFreePixels(cv, rgba, { ...base, scaleHint: stale });
+    expect(mocks.calls).toHaveLength(3);
+    expect(mocks.netAsked).toBe(1);
+  });
+
+  it('only when its seams repeat as often as was counted, and, without a grid, up to all the box’s pieces', () => {
+    mocks.net = NET;
+    const asked = (g: AssembledGrid, grid: { cols: number; rows: number } | null) => {
+      mocks.grid = byNet(g);
+      mocks.scan = [() => result({ clean: 8 })];
+      return scanFreePixels(cv, rgba, { ...base, grid, ofPuzzle: true }).finished;
+    };
+    expect(asked(GRID, null)).toBe(GRID);
+    expect(asked({ ...GRID, colsExact: 36.6 }, null)).toBeNull();
+    expect(asked({ ...GRID, rowsExact: 27.4 }, base.grid)).toBeNull();
+    expect(asked({ ...GRID, cols: 35, rows: 27, colsExact: 35, rowsExact: 27 }, null)).toBeNull();
+    expect(asked({ ...GRID, cols: 38, rows: 26, colsExact: 38, rowsExact: 26 }, null)).not.toBeNull();
+  });
+
+  it('with the rows whose pieces are only partly in place: the lines between those go on beyond the side found', () => {
+    // 36 × 26 found of 36 × 28: a row above it, and then one more, stick out. Two lines by chance on the left are none.
+    mocks.net = GRID.cornersPx.map(([x, y]): [number, number] => [x, y < 1000 ? 300 : y]);
+    mocks.count = { nX: 36, nY: 26 };
+    mocks.beyond = { '36x26': [5, 0, 0, 2], '36x27': [4, 3, 0, 2] };
+    const read: number[][] = [];
+    mocks.grid = (q) => (read.push(q.map(Math.round)), GRID);
+    for (const grid of [null, base.grid]) {
+      mocks.scan = [];
+      expect(scanFreePixels(cv, rgba, { ...base, grid, ofPuzzle: true }).finished).toBe(GRID);
+      expect(read.pop()).toEqual([100, 100, 3900, 100, 3900, 2900, 100, 2900]);
+    }
+  });
+});
+
 describe('loose pieces beside a finished puzzle', () => {
   // 36 × 28 cells of 100 px from (100, 100) to (3700, 2900).
   const grid = {
@@ -360,8 +499,20 @@ describe('loose pieces beside a finished puzzle', () => {
       piece({ weak: true, part: true }, [2500, 2500], side), // found only in part
       piece({}, [3850, 500], side), // beside the puzzle
     ];
-    expect(piecesOnPuzzle(pieces, grid)).toBe(3);
-    expect(piecesOnPuzzle([], grid)).toBe(0);
+    expect(piecesOnPuzzle(rgba, pieces, { ...grid, gaps: [] })).toEqual({ pieces: 3, inHoles: false });
+    expect(piecesOnPuzzle(rgba, [], { ...grid, gaps: [] })).toEqual({ pieces: 0, inHoles: false });
+  });
+
+  it('…only those that are loose pieces, and says when one lies in a hole (M10 part 11)', () => {
+    const pieces = [piece({}, [1000, 1500], side), piece({}, [2000, 1500], side), piece({}, [3000, 1500], side)];
+    mocks.on = (x) => (x < 1500 ? null : 'on the print');
+    expect(piecesOnPuzzle(rgba, pieces, { ...grid, gaps: [] })).toEqual({ pieces: 2, inHoles: false });
+    mocks.on = (x) => (x < 1500 ? 'in a hole' : null);
+    expect(piecesOnPuzzle(rgba, pieces, { ...grid, gaps: [] })).toEqual({ pieces: 1, inHoles: true });
+    // Something lies there though no outline of it was found.
+    mocks.on = () => null;
+    mocks.filled = true;
+    expect(piecesOnPuzzle(rgba, pieces, { ...grid, gaps: [] })).toEqual({ pieces: 0, inHoles: true });
   });
 
   it('the puzzle’s own scale: one cell is one piece pitch', () => {
@@ -393,7 +544,10 @@ describe('the loose pieces of a finished puzzle found at the scan’s scale or a
     // own scale being 3.49: 0 loose pieces counted instead of about 14 (review 2026-11-10).
     mocks.foundAt = [piece({}, [3980, 500])];
     const { r, finished, looseFound } = finishedAt({ pxPerMm: 0.65 * own });
-    expect(mocks.findAt).toEqual([{ pxPerMm: own, zoom: 1, table: null, pieceAreaMm2: 0.79 * 18.6 * 18.6 }]);
+    // (On the puzzle only where something may lie: looked at all over, it would be cut into its own pieces.)
+    expect(mocks.findAt).toEqual([
+      { pxPerMm: own, zoom: 1, table: null, pieceAreaMm2: 0.79 * 18.6 * 18.6, puzzle: { corners: GRID.cornersPx, places: PLACES } },
+    ]);
     expect(looseFound).toEqual(mocks.foundAt);
     expect(finished).toBe(GRID);
     expect(tags(r)).toEqual(['tag.scan']);
