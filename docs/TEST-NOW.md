@@ -1,4 +1,10 @@
-# M10, part 8: a piece with a "?" gets its full outline (and M10 parts 1–7, M9 parts 1–6, M8 parts 1, 3 and 4, M7, M6, M5, still to check)
+# M10, part 9: heaps, box lids and touching pieces (and M10 parts 1–8, M9 parts 1–6, M8 parts 1, 3 and 4, M7, M6, M5, still to check)
+
+**New in M10 part 9:** the app now finds pieces **in a heap, in a box lid or a tray, and pieces that touch each other**, each with its own outline. Until now a heap was one big thing for the app, and pieces in a lid were mostly left out. Now it also looks at the **rim** that every piece has (the dark cut side and the light edge), and that shows wherever a piece lies: on others, against others, on brown cardboard. On your 5 older photos with heaps, lids and trays (366 pieces, counted by hand): outlined one by one **170 → 277**, missed **141 → 58**. Your 11 skyline photos: **1,307 → 1,311 of 1,316**.
+
+**It isn't perfect in a heap.** I looked at every new outline on these 5 photos: about 3 of 4 follow the whole piece, the others miss half a knob or more, or take in a bit of the next piece. A piece that lies half under others can't be seen whole anyway. Now and then two pieces share one outline, or a corner of the lid counts as a piece. For the best pictures of your pieces, spread them apart as before; but you no longer have to do it just to count them.
+
+**Two photos of the same table that the app couldn't match before** (IMG_9381 with 9382 and 9384, taken at a slant) are matched now. A photo of loose pieces takes about half a second longer to read, one with a finished or half-built puzzle in it 1 to 3 seconds longer (measured on the Mac).
 
 **New in M10 part 8:** an outline that **misses a part of its piece** is drawn again, at once and from the same photo. Until now such a piece got a yellow "?" and stayed wrong until you took another photo. On your skyline photos about 1 outline in 12 was like that, mostly on pieces with two prints (a building with a strip of sky) or with sky in almost the table's colour. The app now learns from the 100 or so good outlines in the same photo what a piece and the table beside it look like in this light, and finds the line that fits best. **"?" marks on your 11 skyline photos: 108 → 29**, and no piece was lost.
 
@@ -67,6 +73,18 @@ These steps are for version **{version}** (Settings shows the version).
 ## Get ready
 1. If a banner says a new version is ready, tap **Reload** first, then open this 🧪 Test tab again.
 2. Lay your leftover pieces on the table, then open *The Kiss* → **Scan pieces** → take an **overview photo** (the live view compares the camera with your newest scan photo, so the pieces must still lie where they were photographed). The pieces under **Pieces** should show their spots among your holes, as in M4.
+
+## M10 part 9: heaps, lids and touching pieces
+**Tap "Whole table" above the big button before every photo here:** after the first photo the app changes to Close-ups by itself.
+1. Take a puzzle with nothing scanned yet (or make a new one). Spread **20 pieces** on your table, a little apart. Beside them push **10 pieces** together into a loose heap: they may touch, and a few may lie a little on each other.
+2. Put **10 more pieces** into the box lid (or a tray), a little apart or touching, and lay it on the table so that all of it is in the photo.
+3. Tap the **camera button**, then **Whole table**, and take one photo from straight above. Read the card. Does it say **about 40 pieces** (36 to 42 is fine)?
+4. Tap **See photo** and zoom in on the heap. Does each piece that you can see whole have an outline of its own? Are there no two arrows, or only one spot with them?
+5. Zoom in on the lid. Does each piece in it have its own outline? Is there **no outline on the lid itself**, its walls or its print?
+6. Tap **Done**, then **Take another**, then **Whole table**. Leave everything where it is, hold the phone a hand's width further to one side, and take a second photo. Does the card say nothing about new pieces, or at most 1 or 2?
+7. Now spread the heap apart and take one more photo. Is the number of pieces at the top of the **Table** tab right, or within one or two of it?
+8. If your puzzle is half built: put **5 loose pieces** in its holes and against its edge, and take a photo of all of it in a **new** puzzle. Tap **See photo**: do the 5 have outlines, and the built pieces none?
+9. Send me a screenshot of any piece in the heap or the lid that you can see whole but that has no outline, and of any outline that isn't on a piece.
 
 ## M10 part 8: full outlines
 **Tap "Whole table" above the big button before every photo here:** after the first photo the app changes to Close-ups by itself.

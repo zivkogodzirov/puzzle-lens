@@ -44,6 +44,7 @@ import { withScope, type CvScope } from './scope';
 import { readShape, READ_OK } from './shapeRead';
 import { checkMaps, emptySpots, judgeOne, judgeOutlines, label, shrunk, tableColour, type CheckMaps, type Outlined } from './outlineCheck';
 import { learnColours, REDRAW, redrawOutline, type DrawMaps } from './redrawOutline';
+import { hullArea, RIMS, rimPieces, type RimPiece } from './rimPieces';
 import {
   closedAreas,
   markBuilt,
@@ -116,6 +117,16 @@ export interface FoundPiece {
    * (redrawOutline.ts). The size of a piece is still measured from that one (splitClumps.ts).
    */
   redrawn?: FoundPiece;
+  /** Found by its rim among others (rimLook): the size of a piece is not measured from it either, so that touching pieces are cut as before… */
+  byRim?: true;
+  /** …but from the outline that it takes the place of. */
+  first?: FoundPiece;
+  /** …where the looks before had found no single piece. At a wrong scale there are such "pieces", too (scanFreePixels.ts). */
+  rimOnly?: true;
+  /** What is left of touching pieces when those that can be told apart are taken out (rimLook): not to be cut by its shape. */
+  rest?: true;
+  /** Only on touching pieces: the pieces found in them by their rims and what is left then, for when they can't be cut by their shape. */
+  apart?: FoundPiece[];
 }
 
 /** Glare mask at detection resolution: pixel (x, y) ↔ photo ((x + 0.5)·factor − 0.5, …). */
@@ -152,6 +163,8 @@ export interface FindResult {
   second?: () => SecondLook;
   /** With `secondLater`, once `second` has run: see SecondLook. */
   check?: OutlineCheck;
+  /** The same: see SecondLook. */
+  rough?: boolean;
 }
 
 /** What the second look's maps tell once the scan has settled (outlineCheck.ts). Lengths and outlines in photo px. */
@@ -170,6 +183,8 @@ export interface SecondLook {
   regions: FoundRegion[];
   /** For the scan that asked for this look later; missing when the table isn't smooth enough for one. */
   check?: OutlineCheck;
+  /** The table isn't smooth: all pieces were looked for by their rims, and outlined better than before. */
+  rough?: boolean;
 }
 
 export interface FindOptions {
@@ -521,6 +536,49 @@ export const SEG = {
   printMin: 2,
   /** An outline drawn anew (redrawOutline.ts) has at least this share of the old one in it: some had taken in a scratch or some shine. */
   redrawKeep: 0.8,
+  /**
+   * Pieces by their rims (M10 part 9, rimPieces.ts) where the first two looks leave something open: touching pieces, big things, lids; on a
+   * rough or patterned table (no second look there) in all of the photo. Looked at with `rimAround` (× a piece's side) round it.
+   */
+  rims: true as boolean,
+  rimAround: 1,
+  /** Touching pieces are at least this big (× a piece): below it is one piece, perhaps with long knobs (splitClumps.ts sorts these out). */
+  rimTwo: 1.5,
+  /**
+   * They are told apart by their rims when all found in them score this, their number is this close to their size (× a piece, for each), and
+   * less than `rimRest` of a piece is left over.
+   */
+  rimSure: 0.5,
+  rimCount: 0.3,
+  /** A piece found by its rim is one found before when this much of the smaller one lies in the other. */
+  rimSame: 0.4,
+  /** …and takes its place when it looks this much more like a piece (score, 0–1). */
+  rimBetter: 0.08,
+  /** It stands for several of them only when these together are at most this big (× the new one). */
+  rimBoth: 1.35,
+  /** On a rough table an old outline is a gap between pieces when this much of it lies in new ones, and this much in these or on the ground. */
+  rimGap: [0.2, 0.6] as [number, number],
+  /** One in none of these places, but beside them, needs this score (and none at all beside a built puzzle). */
+  rimFree: 0.8,
+  /** One against a built puzzle, or alone on some thing, has this share of its border on the ground, and at most that against something unknown. */
+  rimOpen: 0.78,
+  rimUnknown: 0.1,
+  /** …and lies in touching pieces, or in a big thing, when this much of it does. */
+  rimIn: 0.6,
+  /** A thing smaller than this (× a piece) without knobs or hollows (RIMS.filled) is a coin: what shows on it is its own relief. */
+  rimCoin: 2.5,
+  /** Touching pieces with a bit of ground this big (× a piece) inside them are not told apart by their rims. */
+  rimBare: 0.4,
+  /** What is left of touching pieces stays when it is at least this big (× a piece); a big thing was a heap when pieces are `rimHeap` of it. */
+  rimRest: 0.35,
+  rimHeap: 0.5,
+  /**
+   * A lid or tray beyond the table's edge (lidsBeside): a plain area (edge range at most `lidLevel`) of at least `lidMin` pieces, with something
+   * on it that is at least `lidHole` of a piece big and has the plain area all round.
+   */
+  lidLevel: 12,
+  lidMin: 6,
+  lidHole: 0.4,
   /** Fragments closer than this (mm) are joined when the union is at most `fragmentUnion` × the expected area. */
   fragmentGapMm: 3,
   fragmentMax: 0.85,
@@ -694,19 +752,19 @@ function run(cv: Cv, sc: CvScope, rgba: PixelBuffer, opts: FindOptions): FindRes
 
   // 7–9. Blobs → pieces.
   const prof: BlobCtx['prof'] = { outline: 0, colour: 0, flags: 0 };
-  const ctx: BlobCtx = { prof, rgba, img, field, cls, white, pieceMask, cardZone, glare, geo, factor, sppm, prior, W, H };
+  const ctx: BlobCtx = { prof, rgba, img, field, cls, white, pieceMask, cardZone, cards: Boolean(opts.map), glare, geo, factor, sppm, prior, W, H };
   let { pieces, regions, expAt } = withScope((s2) => blobsToPieces(cv, s2, ctx));
   lap('pieces');
-  // The second look (M10 part 4), on a table smooth enough for it. Its own search for the table is part of it: only the scale a scan
-  // settles on pays for it.
-  const again =
-    SEG.secondLook && field.noise <= SEG.grainyNoise
-      ? (withCheck: boolean): SecondLook =>
-          cvGuard(cv, () => {
-            const table = tableByEdges(cv, img, cls, bright, cardIgnore, onTable, sppm, prior * sppm * sppm);
-            return table ? secondLook(cv, ctx, table, pieces, regions, expAt, withCheck) : { pieces, regions };
-          })
-      : null;
+  // The second look (M10 part 4), on a table smooth enough for it, and the pieces by their rims (M10 part 9). Its own search for the table
+  // is part of it: only the scale a scan settles on pays for it.
+  const again = SEG.secondLook
+    ? (withCheck: boolean): SecondLook =>
+        cvGuard(cv, () => {
+          const table = field.noise <= SEG.grainyNoise ? tableByEdges(cv, img, cls, bright, cardIgnore, onTable, sppm, prior * sppm * sppm) : null;
+          if (table) return secondLook(cv, ctx, table, pieces, regions, expAt, withCheck);
+          return SEG.rims ? { ...rimLook(cv, ctx, pieces, regions, expAt, true), rough: true } : { pieces, regions };
+        })
+    : null;
   if (again && !opts.secondLater) {
     ({ pieces, regions } = again(false));
     lap('second');
@@ -2021,6 +2079,8 @@ interface BlobCtx {
   white: Uint8Array;
   pieceMask: Uint8Array;
   cardZone: Uint8Array;
+  /** Printed marker cards lie on the table. */
+  cards: boolean;
   glare: Uint8Array;
   geo: Geometry;
   factor: number;
@@ -2467,7 +2527,8 @@ function blobsToPieces(cv: Cv, sc: CvScope, c: BlobCtx): { pieces: FoundPiece[];
 /**
  * The second look (SEG.secondLook): pieces found by their edges (surfaces.ts), added to the ones the colour test found. Pale
  * pieces in the table's colour, the pieces a lamp's shine or a soft shadow had swallowed, and pieces cut off where the table had
- * seemed to end.
+ * seemed to end. Then the pieces in heaps, lids and groups by their rims (rimLook); last, print on a box goes, and outlines that miss a
+ * part are drawn anew.
  */
 function secondLook(
   cv: Cv,
@@ -2595,9 +2656,11 @@ function secondLook(
   const order = pieces.map((p, i) => ({ p, i, m: p.flags.cut || p.flags.clump ? -1 : misfit(p) })).sort((a, b) => a.m - b.m);
   const kept = new Set(order.filter(({ p, i }) => stays(p, i)).map(({ p }) => p));
   const keep = pieces.filter((p) => kept.has(p));
-  const left = regions.filter((_, i) => !lit[i] && (loose[i] || big[i] || !extra.length || shareInside(borders[i]!, w, h, isNew) < SEG.objectCovered));
-  // 5. A box is one object, with all that is printed on it.
-  const all = [...keep, ...good];
+  let left = regions.filter((_, i) => !lit[i] && (loose[i] || big[i] || !extra.length || shareInside(borders[i]!, w, h, isNew) < SEG.objectCovered));
+  let all = [...keep, ...good];
+  // 5. Touching pieces, heaps, and pieces in a lid: by their rims.
+  if (SEG.rims) ({ pieces: all, regions: left } = rimLook(cv, c, all, left, expAt, false, range));
+  // 6. A box is one object, with all that is printed on it.
   const own = all.map((p) => small(p.outlineImg));
   const maskOf = (o: Vec2[][]) => {
     const m = new Uint8Array(w * h);
@@ -2624,7 +2687,7 @@ function secondLook(
 }
 
 /**
- * 6. The outlines that the check doubts, drawn anew (redrawOutline.ts). The new one is taken when it reads as a piece, still has most of the
+ * 7. The outlines that the check doubts, drawn anew (redrawOutline.ts). The new one is taken when it reads as a piece, still has most of the
  * old one in it, and the check finds nothing wrong with it. Else the old one stays. (The "?" itself is given at the end of the scan, with
  * the size of a piece settled.)
  */
@@ -2684,6 +2747,359 @@ function redrawn(
     }
     return p;
   });
+}
+
+type Box = [number, number, number, number];
+
+/** Boxes round plain things with something on them beyond the table: a box lid that lies half on it, a tray next to it. */
+function lidsBeside(cv: Cv, c: BlobCtx, range: Uint8Array, piecePx: number): Box[] {
+  const { width: w, height: h } = c.img;
+  return withScope((sc) => {
+    const plain = sc.keep(new cv.Mat(h, w, cv.CV_8UC1));
+    const d: Uint8Array = plain.data;
+    for (let p = 0; p < d.length; p++) d[p] = c.cardZone[p] && range[p]! <= SEG.lidLevel ? 255 : 0;
+    const lab = sc.keep(new cv.Mat());
+    const stats = sc.keep(new cv.Mat());
+    const n: number = cv.connectedComponentsWithStats(plain, lab, stats, sc.keep(new cv.Mat()), 4, cv.CV_32S);
+    const st: Int32Array = stats.data32S.slice();
+    const of: Int32Array = lab.data32S.slice();
+    const out: Box[] = [];
+    for (let i = 1; i < n; i++) {
+      if (st[i * 5 + 4]! < SEG.lidMin * piecePx) continue;
+      const [x0, y0, bw, bh] = [st[i * 5]!, st[i * 5 + 1]!, st[i * 5 + 2]!, st[i * 5 + 3]!];
+      const m = new Uint8Array(bw * bh);
+      for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) m[y * bw + x] = of[(y + y0) * w + x + x0] === i ? 255 : 0;
+      // What it has all round it.
+      const full: Uint8Array = withScope((s2) => new Uint8Array(fillHoles(cv, s2, toMat(cv, s2, m, bw, bh)).data));
+      const holes = new Uint8Array(bw * bh);
+      for (let q = 0; q < holes.length; q++) holes[q] = full[q] && !m[q] ? 1 : 0;
+      if (boxComponents(holes, bw, bh).some((k) => k.length >= SEG.lidHole * piecePx)) out.push([x0, y0, x0 + bw, y0 + bh]);
+    }
+    return out;
+  });
+}
+
+/**
+ * Pieces by their rims (rimPieces.ts), where the other looks leave something open: touching pieces, and things too big for a few pieces
+ * (heaps, a lid with pieces in it, loose pieces against a built puzzle). With `whole`, in all of the photo: on a rough or patterned table the
+ * colours tell too little, and an outline by the rim replaces the one found before.
+ */
+function rimLook(
+  cv: Cv,
+  c: BlobCtx,
+  pieces: FoundPiece[],
+  regions: FoundRegion[],
+  expAt: (x: number, y: number) => number,
+  whole: boolean,
+  range?: Uint8Array,
+): { pieces: FoundPiece[]; regions: FoundRegion[] } {
+  const { width: w, height: h, rgb } = c.img;
+  const f = c.factor;
+  const small = (o: number[]) => shrinkOutline(o, f);
+  // Where: boxes round what is left open, those that overlap as one.
+  const boxes: Box[] = whole ? [[0, 0, w, h]] : [];
+  const add = ([x0, y0, x1, y1]: Box) => {
+    const pad = SEG.rimAround * Math.sqrt(expAt((x0 + x1) / 2, (y0 + y1) / 2));
+    let b: Box = [Math.max(0, Math.floor(x0 - pad)), Math.max(0, Math.floor(y0 - pad)), Math.min(w, Math.ceil(x1 + pad)), Math.min(h, Math.ceil(y1 + pad))];
+    for (let i = boxes.length - 1; i >= 0; i--) {
+      const a = boxes[i]!;
+      if (a[0] >= b[2] || b[0] >= a[2] || a[1] >= b[3] || b[1] >= a[3]) continue;
+      b = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
+      boxes.splice(i, 1);
+      i = boxes.length;
+    }
+    boxes.push(b);
+  };
+  const touching = pieces.filter((p) => {
+    if (!p.flags.clump || p.flags.cut) return false;
+    const { area, cx, cy } = polyAreaCentroid(p.outlineImg);
+    return area / (f * f) >= SEG.rimTwo * expAt(cx / f, cy / f);
+  });
+  // (A marker card looks like one.)
+  const lids = whole || !range || c.cards ? [] : lidsBeside(cv, c, range, expAt(w / 2, h / 2));
+  if (!whole) {
+    for (const { outlineImg } of [...touching, ...regions.filter((r) => !r.part)]) {
+      const o = small(outlineImg);
+      const xs = o.map((q) => q[0]);
+      const ys = o.map((q) => q[1]);
+      add([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]);
+    }
+    lids.forEach(add);
+  }
+  if (!boxes.length) return { pieces, regions };
+  // Real print by its rim all round: the rules for faint blobs (onePiece) don't apply.
+  c = { ...c, white: c.white.slice() };
+  if (lids.length) {
+    c = { ...c, cardZone: c.cardZone.slice() };
+    for (const [x0, y0, x1, y1] of lids) for (let y = y0; y < y1; y++) c.cardZone.fill(0, y * w + x0, y * w + x1);
+  }
+  /** Pixels of the pieces found (`beside`: near a built puzzle), of built ones, and of the ground, on the small image. */
+  const found: Array<{ piece: FoundPiece; at: RimPiece; beside: boolean }> = [];
+  const own = new Int32Array(w * h);
+  /** How much the single outlines found before look like pieces, those that lie in one of the boxes. */
+  const before = new Map<FoundPiece, number>();
+  const built = new Uint8Array(w * h);
+  const ground = new Uint8Array(w * h);
+  for (const [x0, y0, x1, y1] of boxes) {
+    const bw = x1 - x0;
+    const bh = y1 - y0;
+    const part = new Uint8Array(bw * bh * 3);
+    const table = whole ? undefined : new Uint8Array(bw * bh);
+    for (let y = 0; y < bh; y++) {
+      part.set(rgb.subarray(3 * ((y + y0) * w + x0), 3 * ((y + y0) * w + x1)), 3 * y * bw);
+      if (table)
+        for (let x = 0; x < bw; x++) {
+          const k = c.cls[(y + y0) * w + x + x0]!;
+          table[y * bw + x] = k === TABLE ? 1 : k === SHADOW ? 2 : 0;
+        }
+    }
+    const old = whole ? [] : pieces.filter((p) => !p.flags.cut && !p.flags.clump);
+    const known = old.map((p) => small(p.outlineImg).map(([x, y]) => [x - x0, y - y0] as Vec2));
+    const inBox = known.map((o) => o.every(([x, y]) => x > 0 && y > 0 && x < bw - 1 && y < bh - 1));
+    const r = rimPieces(cv, {
+      known: known.filter((_, i) => inBox[i]),
+      img: { width: bw, height: bh, rgb: part },
+      table,
+      areaAt: (x, y) => expAt(x + x0, y + y0),
+      mm: 1 / c.sppm,
+    });
+    old.filter((_, i) => inBox[i]).forEach((p, i) => before.set(p, r.known[i]!));
+    for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) if (r.ground[y * bw + x]) ground[(y + y0) * w + x + x0] = 1;
+    const mark = (q: RimPiece, to: Uint8Array | Int32Array, v: number) => {
+      for (let y = 0; y < q.h; y++) for (let x = 0; x < q.w; x++) if (q.roi[y * q.w + x]) to[(y + y0 + q.y0) * w + x + x0 + q.x0] = v;
+    };
+    for (const q of r.built) mark(q, built, 1);
+    for (const q of r.pieces) {
+      const at = { ...q, x0: q.x0 + x0, y0: q.y0 + y0 };
+      const exp = r.size * expAt(at.x0 + q.w / 2, at.y0 + q.h / 2);
+      // (With a margin: its outline is traced on it.)
+      const pad = 3;
+      const rx = Math.max(0, at.x0 - pad);
+      const ry = Math.max(0, at.y0 - pad);
+      const rw = Math.min(w, at.x0 + q.w + pad) - rx;
+      const rh = Math.min(h, at.y0 + q.h + pad) - ry;
+      const roi = new Uint8Array(rw * rh);
+      for (let y = 0; y < q.h; y++) roi.set(q.roi.subarray(y * q.w, (y + 1) * q.w), (y + at.y0 - ry) * rw + at.x0 - rx);
+      mark(q, c.white, 1);
+      const piece = withScope((sc) => onePiece(cv, sc, c, roi, [rx, ry, rw, rh], q.area, exp, false));
+      if (!piece || 'kind' in piece || piece.flags.cut) continue;
+      const { clump: _c, weak, ...flags } = piece.flags;
+      void _c;
+      found.push({
+        piece: {
+          ...piece,
+          ...(!whole && { byRim: true as const }),
+          flags: { ...flags, ...(weak ? (whole ? { pale: true } : { weak }) : {}), ...(whole ? { checked: true } : {}) },
+        },
+        at,
+        beside: r.built.length > 0,
+      });
+      mark(q, own, found.length);
+    }
+  }
+  if (!found.length) return { pieces, regions };
+  /** The pixels inside an outline. */
+  const inside = (o: number[]): Int32Array => {
+    const b = polygonBox(small(o), w, h);
+    let n = 0;
+    if (b) for (const v of b.m) n += v;
+    const px = new Int32Array(n);
+    n = 0;
+    if (b) for (let q = 0; q < b.m.length; q++) if (b.m[q]) px[n++] = (b.y0 + Math.floor(q / b.bw)) * w + b.x0 + (q % b.bw);
+    return px;
+  };
+  /** How many pixels of each piece found lie among these. */
+  const votes = (px: Int32Array) => {
+    const n = new Map<number, number>();
+    for (const p of px) if (own[p]) n.set(own[p]!, (n.get(own[p]!) ?? 0) + 1);
+    return n;
+  };
+  const taken = new Uint8Array(found.length + 1).fill(1);
+  const placed = new Uint8Array(found.length + 1);
+  // Found before: a single piece stays, and with it the outline it has, but for a clearly better one (on a rough table each new one is).
+  const old = new Map<FoundPiece, { px: Int32Array; same: number[] }>();
+  for (const p of pieces) {
+    if (p.flags.clump && !p.flags.cut) continue;
+    const px = inside(p.outlineImg);
+    old.set(p, { px, same: [...votes(px)].filter(([i, n]) => n >= SEG.rimSame * Math.min(px.length, found[i - 1]!.at.area)).map(([i]) => i) });
+  }
+  /** Taken instead of what was found before, a piece or a whole group: these stay then, whatever they lie on or against. */
+  const instead = new Uint8Array(found.length + 1).fill(1);
+  if (!whole) for (const [p, { same }] of old) for (const i of same) if (found[i - 1]!.at.score <= (before.get(p) ?? 1) + SEG.rimBetter) instead[i] = 0;
+  // (Two halves of a piece, but not two pieces, for one.)
+  found.forEach(({ at }, k) => {
+    const for_ = [...old.values()].filter(({ same }) => same.includes(k + 1));
+    if (for_.length > 1 && for_.reduce((n, { px }) => n + px.length, 0) > SEG.rimBoth * at.area) instead[k + 1] = 0;
+  });
+  for (let more = true; more;) {
+    more = false;
+    for (const { same } of old.values())
+      if (same.some((i) => !instead[i]))
+        for (const i of same) {
+          more ||= instead[i] === 1;
+          instead[i] = 0;
+        }
+  }
+  const again = new Set([...old.values()].flatMap(({ same }) => same));
+  for (let i = 1; i <= found.length; i++)
+    if (!again.has(i)) {
+      instead[i] = 0;
+      found[i - 1]!.piece.rimOnly = true;
+    } else if (instead[i]) placed[i] = 1;
+    else taken[i] = 0;
+  // On a rough table the first look also takes a gap between pieces for one: most of such an outline is ground, or lies in the new ones round it.
+  const isGap = (px: Int32Array) => {
+    const inNew = px.reduce((n, p) => n + (own[p] && taken[own[p]!] ? 1 : 0), 0);
+    return inNew >= SEG.rimGap[0] * px.length && inNew + px.reduce((n, p) => n + (ground[p] && !own[p] ? 1 : 0), 0) >= SEG.rimGap[1] * px.length;
+  };
+  if (!whole) for (const [p, { same }] of old) if (same.length === 1 && instead[same[0]!]) found[same[0]! - 1]!.piece.first ??= p;
+  const stay = pieces.filter((p) => {
+    const o = old.get(p);
+    return !o || !(o.same.length ? o.same.some((i) => instead[i]) : whole && isGap(o.px));
+  });
+  /** Not taken after all. */
+  const leave = (i: number) => {
+    if (!instead[i]) taken[i] = 0;
+  };
+  const isOld = new Uint8Array(w * h);
+  for (const p of stay) for (const q of old.get(p)?.px ?? []) isOld[q] = 1;
+  const extra: FoundPiece[] = [];
+  /**
+   * What is left of these pixels without the pieces found and the ground: its area, the bits of it that can be touching pieces still, and how
+   * much of it is in none of these (once they were asked for).
+   */
+  const rest = (px: Int32Array): { area: number; parts: () => FoundPiece[]; dropped: () => number } => {
+    const boxOf = (ps: ArrayLike<number> & Iterable<number>, pad: number): Box => {
+      let [x0, y0, x1, y1] = [w, h, 0, 0];
+      for (const p of ps) {
+        x0 = Math.min(x0, p % w);
+        x1 = Math.max(x1, p % w);
+        y0 = Math.min(y0, Math.floor(p / w));
+        y1 = Math.max(y1, Math.floor(p / w));
+      }
+      return [Math.max(0, x0 - pad), Math.max(0, y0 - pad), Math.min(w, x1 + 1 + pad), Math.min(h, y1 + 1 + pad)];
+    };
+    const [x0, y0, x1, y1] = boxOf(px, 1);
+    const bw = x1 - x0;
+    const free = new Uint8Array(bw * (y1 - y0));
+    for (const p of px) if (!(own[p] && taken[own[p]!]) && !ground[p] && !isOld[p]) free[(Math.floor(p / w) - y0) * bw + (p % w) - x0] = 1;
+    // Without the thin rims left round the pieces taken out.
+    const thick = boxMorph(boxMorph(free, bw, y1 - y0, -2), bw, y1 - y0, 2);
+    for (let q = 0; q < thick.length; q++) thick[q]! &= free[q]!;
+    const bits = boxComponents(thick, bw, y1 - y0).map((c) => c.map((q) => (Math.floor(q / bw) + y0) * w + (q % bw) + x0));
+    let dropped = 0;
+    const no = (ps: number[]): [] => {
+      dropped += ps.length;
+      return [];
+    };
+    return {
+      area: bits.reduce((sum, b) => sum + b.length, 0),
+      dropped: () => dropped,
+      parts: () =>
+        bits.flatMap((ps) => {
+          const [rx, ry, r1, r2] = boxOf(ps, 3);
+          const exp = expAt((rx + r1) / 2, (ry + r2) / 2);
+          if (ps.length < SEG.rimRest * exp) return no(ps);
+          const rw = r1 - rx;
+          const rh = r2 - ry;
+          const roi = new Uint8Array(rw * rh);
+          for (const p of ps) roi[(Math.floor(p / w) - ry) * rw + (p % w) - rx] = 255;
+          const piece = withScope((sc) => onePiece(cv, sc, c, roi, [rx, ry, rw, rh], ps.length, exp, false));
+          return piece && !('kind' in piece) && !piece.flags.cut ? [{ ...piece, flags: { ...piece.flags, clump: true }, rest: true as const }] : no(ps);
+        }),
+    };
+  };
+  // An outline replaced may have held another piece, too.
+  for (const { px, same } of old.values()) if (same.some((i) => instead[i])) extra.push(...rest(px).parts());
+  const inIt = (px: Int32Array) => {
+    const here = [...votes(px)].filter(([i, n]) => taken[i] && n >= SEG.rimIn * found[i - 1]!.at.area).map(([i]) => i);
+    for (const i of here) placed[i] = 1;
+    return here;
+  };
+  /** Whether a bit of ground at least this big (px) lies inside an outline. */
+  const bare = (o: number[], min: number): boolean => {
+    const b = polygonBox(small(o), w, h);
+    if (!b) return false;
+    const m = b.m.map((v, q) => (v && ground[(b.y0 + Math.floor(q / b.bw)) * w + b.x0 + (q % b.bw)] ? 1 : 0));
+    return boxComponents(boxMorph(m, b.bw, b.bh, -1), b.bw, b.bh).some((k) => k.length >= min);
+  };
+  /** Not joined to anything, and nearly all round it is the table. */
+  const apart = (q: RimPiece) => !q.tied && !q.shut && q.onGround >= SEG.rimOpen && q.unknown <= SEG.rimUnknown;
+  /** Pieces on something else than the table, a lid: print is no piece. */
+  const onThing = (here: number[]) => {
+    const clean = here.filter((i) => (readShape(found[i - 1]!.piece.outlineMm)?.quality ?? 0) >= READ_OK);
+    const tray = clean.length >= SEG.trayMin && clean.length >= SEG.trayShare * here.length;
+    const outline = (i: number) => small(found[i - 1]!.piece.outlineImg);
+    const mask = new Uint8Array(w * h);
+    if (!tray) fillPolygons(mask, w, h, here.map(outline));
+    for (const i of here) if (!clean.includes(i) || (!tray && (!apart(found[i - 1]!.at) || printOn(c.img, outline(i), mask) !== 'no'))) leave(i);
+  };
+  const keep = stay.flatMap((p) => {
+    if (!p.flags.clump || p.flags.cut) return p;
+    const px = inside(p.outlineImg);
+    const here = inIt(px);
+    if (!here.length) return p;
+    const own = here.map((i) => found[i - 1]!);
+    const [x, y] = [px[px.length >> 1]! % w, Math.floor(px[px.length >> 1]! / w)];
+    // "Ground" inside it about as big as a piece can be a piece in the table's colour: then it is cut by its shape, as before.
+    if (bare(p.outlineImg, SEG.rimBare * expAt(x, y))) {
+      here.forEach(leave);
+      return p;
+    }
+    const more = rest(px);
+    const left = more.parts();
+    const many = own.length + left.reduce((n, q) => n + Math.max(1, Math.round(polyAreaCentroid(q.outlineImg).area / (f * f) / expAt(x, y))), 0);
+    if (
+      many > 1 &&
+      own.every((q) => q.at.score >= SEG.rimSure) &&
+      !(left.length && own.length < 2) &&
+      more.dropped() < SEG.rimRest * expAt(x, y) &&
+      Math.abs(many - px.length / expAt(x, y)) <= SEG.rimCount * own.length
+    ) {
+      for (const i of here) instead[i] = 1;
+      extra.push(...left);
+      return [];
+    }
+    // Not clear enough: cut by its shape first, else these.
+    here.forEach(leave);
+    return { ...p, apart: [...here.filter((i) => !instead[i]).map((i) => found[i - 1]!.piece), ...left] };
+  });
+  // The smallest thing first: a heap on a sheet of paper, then the sheet. Pieces that one of them has settled stay.
+  const gone = new Set<FoundRegion>();
+  const byArea = regions.map((r) => ({ r, area: polyAreaCentroid(r.outlineImg).area })).sort((a, b) => a.area - b.area);
+  for (const { r, area: full } of byArea) {
+    const px = inside(r.outlineImg);
+    const here = inIt(px);
+    if (!here.length) continue;
+    const { cx, cy } = polyAreaCentroid(r.outlineImg);
+    const area = here.reduce((sum, i) => sum + found[i - 1]!.at.area, 0);
+    const isBuilt = r.kind === 'assembled' && px.some((p) => built[p]);
+    if (full < SEG.rimCoin * f * f * expAt(cx / f, cy / f) && full > RIMS.filled * hullArea(r.outlineImg)) here.forEach(leave);
+    else if (isBuilt) {
+      // Loose pieces lying against a built puzzle: none that may be built in.
+      for (const i of here) if (!apart(found[i - 1]!.at)) leave(i);
+    } else {
+      const more = rest(px);
+      if (here.length > 1 && area >= SEG.rimHeap * (area + more.area)) {
+        extra.push(...more.parts());
+        gone.add(r);
+      } else onThing(here);
+    }
+    for (const i of here) if (taken[i]) instead[i] = 1;
+  }
+  const left = regions.filter((r) => !gone.has(r));
+  for (const [x0, y0, x1, y1] of lids) {
+    const here = found.flatMap(({ at }, i) => {
+      const [x, y] = [at.x0 + at.w / 2, at.y0 + at.h / 2];
+      return taken[i + 1] && !placed[i + 1] && x > x0 && x < x1 && y > y0 && y < y1 ? [i + 1] : [];
+    });
+    for (const i of here) placed[i] = 1;
+    onThing(here);
+  }
+  // Beside these, on a smooth table, only what can't be anything else: the other looks have seen to the rest.
+  const free = ({ at, beside }: (typeof found)[number]) => at.score >= SEG.rimFree && !at.tied && !at.shut && !beside;
+  const take = found.filter((q, i) => taken[i + 1] && (whole || placed[i + 1] || free(q)));
+  return { pieces: [...keep, ...take.map((q) => q.piece), ...extra], regions: left };
 }
 
 /** An outline in photo px, on the photo shrunk by f. */
@@ -3048,6 +3464,8 @@ function onePiece(
   box: [number, number, number, number],
   area: number,
   expPx: number,
+  /** Its fine texture may tell where it ends (traceOutline). Not for pieces told apart from others: those have it, too. */
+  texture = true,
 ): FoundPiece | FoundRegion | null {
   const { img, cls, cardZone, glare, geo, factor, W, H } = c;
   const { width: w, height: h } = img;
@@ -3105,7 +3523,7 @@ function onePiece(
   const cys = sy / Math.max(1, area);
   const cImg: Vec2 = [(cxs + 0.5) * factor - 0.5, (cys + 0.5) * factor - 0.5];
   const tA = performance.now();
-  const traced = traceOutline(cv, sc, c, roi, rx0, ry0, rw, rh, geo.wallShift(cImg));
+  const traced = traceOutline(cv, sc, c, roi, rx0, ry0, rw, rh, geo.wallShift(cImg), texture);
   c.prof.outline += performance.now() - tA;
   if (!traced) return null;
   const { outlineImg, solidity, edgeSharp } = traced;
@@ -3418,10 +3836,11 @@ function traceOutline(
   rw: number,
   rh: number,
   d: Vec2,
+  texture: boolean,
 ): { outlineImg: number[]; solidity: number; edgeSharp: number } | null {
   const { rgba, factor: f, W, H } = c;
   const ppm = c.sppm * f;
-  const useTexture = c.field.noise <= SEG.grainyNoise && ppm >= SEG.textureMinPpm;
+  const useTexture = texture && c.field.noise <= SEG.grainyNoise && ppm >= SEG.textureMinPpm;
   const mg = useTexture ? Math.round(SEG.textureMarginMm * ppm) : 0;
   const X0 = Math.max(0, Math.ceil(rx0 * f - 0.5) - mg);
   const Y0 = Math.max(0, Math.ceil(ry0 * f - 0.5) - mg);
@@ -3813,7 +4232,7 @@ function faceColour(c: BlobCtx, roi: Uint8Array, box: [number, number, number, n
 
 // ---- Geometry helpers ------------------------------------------------------------------------------
 
-function polyAreaCentroid(poly: number[]): { area: number; cx: number; cy: number } {
+export function polyAreaCentroid(poly: number[]): { area: number; cx: number; cy: number } {
   let a = 0;
   let cx = 0;
   let cy = 0;

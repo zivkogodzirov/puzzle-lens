@@ -65,8 +65,8 @@
    1342
   ]
  ],
- "wrongOutlines": [1419, 2512, 779, 1373, 1417, 1613],
- "openOutlines": [],
+ "wrongOutlines": [779, 1373],
+ "openOutlines": [1124, 2368, 1421, 2511, 1411, 1614],
  "pieces": [
   {"x": 1285, "y": 905, "tag": "pale"},
   {"x": 1808, "y": 912, "tag": "single"},

@@ -123,7 +123,7 @@ export const SURF = {
 };
 
 /** Local colour range: the largest over R, G, B of (max − min) over ± `reach` px, after a 3 × 3 mean when `blur`. */
-export function colourRange(cv: Cv, img: SmallRgb, reach: number, blur: boolean): Uint8Array {
+export function colourRange(cv: Cv, img: Pick<SmallRgb, 'width' | 'height' | 'rgb'>, reach: number, blur: boolean): Uint8Array {
   const { width: w, height: h, rgb } = img;
   return withScope((sc) => {
     const m = sc.keep(new cv.Mat(h, w, cv.CV_8UC3));

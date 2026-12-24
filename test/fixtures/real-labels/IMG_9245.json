@@ -10,8 +10,8 @@
  "picture": [],
  "holes": [],
  "ignore": [],
- "wrongOutlines": [],
- "openOutlines": [],
+ "wrongOutlines": [1743, 2837, 1441, 2263, 1283, 2264, 770, 1338, 951, 2032, 1065, 1710],
+ "openOutlines": [1270, 1920, 1169, 2266],
  "pieces": [
   {"x": 765, "y": 1338, "tag": "in-lid-or-tray"},
   {"x": 1065, "y": 1408, "tag": "in-lid-or-tray"},

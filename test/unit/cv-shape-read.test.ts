@@ -113,6 +113,28 @@ describe('shape reading', () => {
     expect(ok / puzzles[0]!.pieces.length).toBeGreaterThanOrEqual(0.95);
   });
 
+  it('gives the answers it gave before its search for the corners left out hopeless ones (M10 part 9)', () => {
+    const r = rng(11);
+    let sum = 0;
+    let n = 0;
+    for (const pz of puzzles)
+      for (const p of pz.pieces)
+        for (const [keep, sd] of [
+          [1, 0],
+          [3, 0.15],
+          [5, 0.5],
+          [6, 1.2],
+        ] as const)
+          for (const c of [cell, null]) {
+            const q = readShape(distort(p.outlineMm, r() * 360, r() < 0.5, keep, sd, r), c)!;
+            const corners = q.corners.flat().map((v) => v.toFixed(2));
+            for (const ch of corners.join() + q.sides.map((d) => d.kind).join() + q.quality.toFixed(3)) sum = (Math.imul(sum, 31) + ch.charCodeAt(0)) >>> 0;
+            n++;
+          }
+    // (Taken from the reader before that change. A change meant to give other answers needs a new number here.)
+    expect([n, sum]).toEqual([1920, 3900637497]);
+  });
+
   it('not a piece: a circle or a long bar gives no trusted read', () => {
     const circle: number[] = [];
     for (let i = 0; i < 200; i++) circle.push(12 * Math.cos((i / 200) * 2 * Math.PI), 12 * Math.sin((i / 200) * 2 * Math.PI));

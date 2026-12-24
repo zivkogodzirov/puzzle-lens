@@ -294,6 +294,33 @@ describe('refineClumps', () => {
     const size = (pieces: FoundPiece[]) => localPieceArea(pieces)!(700, 500);
     expect(size([...others, ...anew])).toBe(size([...others, ...first]));
     expect(size([...others, ...anew.map((p) => ({ ...p, redrawn: undefined }))])).toBeGreaterThan(1.05 * size([...others, ...first]));
+    // The same for those outlined by their rims (M10 part 9), also when these were drawn anew after that; one with nothing found before it says nothing.
+    const byRim = at(10, 220, 1.08).map((p, i): FoundPiece => ({ ...p, byRim: true, first: first[i]! }));
+    expect(size([...others, ...byRim])).toBe(size([...others, ...first]));
+    expect(size([...others, ...byRim.map((p): FoundPiece => ({ ...p, byRim: undefined, first: undefined, redrawn: p }))])).toBe(size([...others, ...first]));
+    expect(size([...others, ...byRim.map((p): FoundPiece => ({ ...p, first: undefined }))])).toBe(size(others));
+  });
+
+  it('touching pieces that can’t be cut by their shape are the ones their rims show, and what is left (M10 part 9)', () => {
+    // Seven in one outline: more than are cut by shape. Some of them show by their rims.
+    const box = (x0: number, y0: number, x1: number, y1: number) => [x0, y0, x1, y0, x1, y1, x0, y1];
+    const byRim = (n: number) => Array.from({ length: n }, (_, i) => found(pieceOutline(400 + 80 * (i % 4), 760 + 80 * Math.floor(i / 4), [1, -1, 1, -1])));
+    const rest = (k: number): FoundPiece => ({ ...found(box(400, 860, 400 + k * S, 860 + S), { clump: true }), rest: true });
+    const blob = (apart?: FoundPiece[]): FoundPiece => ({
+      ...found(pieceOutline(400, 760, [1, -1, 1, 1], 2.5 * S), { clump: true }),
+      ...(apart && { apart }),
+    });
+    const parts = (apart?: FoundPiece[]) =>
+      refine([...singles, blob(apart)], { regions: [], pieceAreaMm2: 256 })
+        .pieces.slice(singles.length)
+        .map(({ flags: f }) => [f.clump ? 'touching' : 'one', f.touching ?? 0, Boolean(f.split), Boolean(f.weak)]);
+    expect(parts()).toEqual([['touching', 7, false, false]]);
+    const one = ['one', 0, true, false];
+    expect(parts([...byRim(4), rest(3)])).toEqual([one, one, one, one, ['touching', 3, false, false]]);
+    // What is left is about one piece big: one piece, with a "?".
+    expect(parts([...byRim(6), rest(1)])).toEqual([one, one, one, one, one, one, ['one', 0, true, true]]);
+    // Fewer than it holds: then it stays one spot, and no piece is lost without a word.
+    expect(parts([...byRim(4), rest(2)])).toEqual([['touching', 7, false, false]]);
   });
 
   it('the size plane that most pieces lie on is taken, not the first one found from a flat start', () => {

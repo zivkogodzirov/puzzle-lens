@@ -30,6 +30,17 @@ describe('flagPartOutlines', () => {
   it('a tilted photo: whole pieces at 0.68 of the median are not marked (IMG_9224)', () => {
     expect(flagPartOutlines([...whole, piece(0.68 * 298)]).some((p) => p.flags.part)).toBe(false);
   });
+  it('…nor smaller ones still where all pieces are that small, but one that is small beside them (M10 part 9)', () => {
+    // Far away (small y) a piece is half as big.
+    const near = (_x: number, y: number) => (y < 1000 ? 150 : 300);
+    const at = (areaMm2: number, y: number) => {
+      const s = Math.sqrt(areaMm2);
+      return { ...piece(areaMm2), outlineImg: [500, y, 500 + s, y, 500 + s, y + s, 500, y + s] };
+    };
+    const out = flagPartOutlines([...whole, at(140, 200), at(80, 300), at(140, 2000)], near);
+    expect(out.filter((p) => p.flags.part).map((p) => p.areaMm2)).toEqual([80, 140]);
+    expect(out.at(-1)!.flags).toEqual({ weak: true, part: true });
+  });
 });
 
 describe('flagPartOutlines and pieces found by their edges alone (M10 part 4)', () => {

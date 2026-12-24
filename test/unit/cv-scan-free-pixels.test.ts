@@ -171,6 +171,42 @@ describe('scanning again without a stale scale hint', () => {
     expect(tags(r)).toEqual(['tag.plain']);
   });
 
+  /** Clean pieces that the first looks found, and others found by their rims only (M10 part 9). */
+  const byRims =
+    (clean: number, rims: number, tag: string, guessed = false) =>
+    (): ScanMarkerlessResult => {
+      const r = result({ clean, tag });
+      return { ...r, guessed, pieces: [...r.pieces, ...Array.from({ length: rims }, (): FoundPiece => ({ ...piece(), byRim: true, rimOnly: true }))] };
+    };
+
+  it('nor do those found by their rims alone (M10 part 9)', () => {
+    mocks.scan = [byRims(1, 9, 'hinted'), () => result({ clean: 27, tag: 'plain' })];
+    const { r } = scanFreePixels(cv, rgba, { ...base, scaleHint: stale });
+    expect(mocks.calls.map((o) => o.ppmHint ?? null)).toEqual([10.5, null]);
+    expect(tags(r)).toEqual(['tag.plain']);
+  });
+
+  it('a photo of a heap or a full lid, its pieces found by their rims: the other zoom is tried, and taken only with more pieces', () => {
+    mocks.scan = [byRims(2, 20, 'lid'), () => result({ clean: 7, tag: 'other' })];
+    const kept = scanFreePixels(cv, rgba, base).r;
+    expect(mocks.calls.map((o) => o.zoom)).toEqual([1, 2]);
+    expect(tags(kept)).toEqual(['tag.lid']);
+    expect(kept.timings.retriedOtherZoom).toBeUndefined();
+    mocks.scan = [byRims(2, 3, 'lid'), () => result({ clean: 7, tag: 'other' })];
+    expect(tags(scanFreePixels(cv, rgba, base).r)).toEqual(['tag.other']);
+  });
+
+  it('a scale that was only a guess (a rough table): the other zoom is tried, and taken when its scale was measured', () => {
+    mocks.scan = [byRims(18, 0, 'guess', true), byRims(8, 0, 'measured')];
+    const { r } = scanFreePixels(cv, rgba, base);
+    expect(mocks.calls.map((o) => o.zoom)).toEqual([1, 2]);
+    expect(tags(r)).toEqual(['tag.measured']);
+    expect(r.timings.retriedOtherZoom).toBe(1);
+    // Two guesses: the first one stays.
+    mocks.scan = [byRims(18, 0, 'guess', true), byRims(30, 0, 'guess too', true)];
+    expect(tags(scanFreePixels(cv, rgba, base).r)).toEqual(['tag.guess']);
+  });
+
   it('…unless the scale was measured from them: a photo of pale pieces only is not scanned again', () => {
     const pale = (): ScanMarkerlessResult => ({
       ...result({ clean: 0 }),

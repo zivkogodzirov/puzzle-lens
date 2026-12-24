@@ -10,7 +10,7 @@ import { estimatePxPerMm, findPieces } from '../../src/cv/pieceFinder';
 import { scanMarkerless, type ScanMarkerlessResult } from '../../src/cv/scanMarkerless';
 import { cvCounters } from '../../src/cv/scope';
 import { applyH } from '../../src/geo/homography';
-import { registerPieces, type RegCatalogPiece, type RegFoundPiece } from '../../src/geo/registerPieces';
+import { REG, registerPieces, type RegCatalogPiece, type RegFoundPiece } from '../../src/geo/registerPieces';
 import { planMerge } from '../../src/project/catalog';
 import type { Mat3, PieceRow, Vec2 } from '../../src/project/types';
 import { getCv, type Cv } from '../helpers/cv';
@@ -340,5 +340,64 @@ describe('registerPieces (points only)', () => {
       hueHist: [1, 0, 0, 0, 0, 0, 0, 0],
     }));
     expect(registerPieces(found, cat)).toBeNull();
+  });
+
+  /** 120 pieces of nearly one colour in rows of 12, each a few mm off its place (as the owner lays out the sky). */
+  const rows = (n: number, off: number): RegCatalogPiece[] => {
+    seed = 1000 + 7 * n;
+    return Array.from({ length: 120 }, (_, k) => ({
+      id: `c${k}`,
+      table: { x: (k % 12) * 34 + (rnd() - 0.5) * off, y: Math.floor(k / 12) * 34 + (rnd() - 0.5) * off },
+      areaMm2: 345 * (0.92 + 0.16 * rnd()),
+      sizeMm: [22, 24],
+      colour: { meanLab: [60 + rnd() * 12, rnd() * 3, rnd() * 3], hueHist: [1, 0, 0, 0, 0, 0, 0, 0] },
+    }));
+  };
+  /** A photo of them (all but 6 %) from 70 cm, the phone slanted. */
+  const slanted = (from: RegCatalogPiece[], tiltDeg: number, turn: number) => {
+    const t = (tiltDeg * Math.PI) / 180;
+    const seen = from.filter(() => rnd() > 0.06);
+    const found = seen.map((p): RegFoundPiece => {
+      const [x0, y0] = [p.table.x - 187, p.table.y - 153];
+      const [x, y] = [Math.cos(turn) * x0 - Math.sin(turn) * y0, Math.sin(turn) * x0 + Math.cos(turn) * y0];
+      const k = 700 / (700 - y * Math.sin(t));
+      return {
+        centreMm: [x * k + (rnd() - 0.5) * 0.8, y * Math.cos(t) * k + (rnd() - 0.5) * 0.8],
+        areaMm2: p.areaMm2 * k ** 3 * Math.cos(t),
+        sizeMm: [22, 24],
+        meanLab: p.colour.meanLab as [number, number, number],
+        hueHist: p.colour.hueHist,
+      };
+    });
+    return { found, ids: seen.map((p) => p.id) };
+  };
+
+  it('matches a photo taken at a slant, of like pieces in rows: more often than from the best first guess alone (M10 part 9)', () => {
+    const all = REG.refine;
+    const count = { [all]: 0, 1: 0 };
+    try {
+      for (const refine of [all, 1])
+        for (let n = 1; n <= 12; n++) {
+          const from = rows(n, 8);
+          const { found, ids } = slanted(from, 40, 0.1 * n);
+          REG.refine = refine;
+          const r = registerPieces(found, from);
+          if (!r) continue;
+          count[refine]!++;
+          // Never a wrong pair.
+          expect(r.inliers.filter(([i, id]) => ids[i] !== id)).toEqual([]);
+        }
+    } finally {
+      REG.refine = all;
+    }
+    expect(count[1]).toBeLessThanOrEqual(3);
+    expect(count[all]).toBeGreaterThanOrEqual(count[1]! + 3);
+  });
+
+  it('refuses another table of like pieces in rows', () => {
+    for (let n = 1; n <= 12; n++) {
+      const other = rows(50 + n, 10);
+      expect(registerPieces(slanted(other, 10, 0.1 * n).found, rows(n, 10)), `table ${n}`).toBeNull();
+    }
   });
 });

@@ -7,6 +7,7 @@ import type { PixelBuffer } from '../../src/cv/frameAnalyser';
 import { findPieces, type FindResult, type SecondLook } from '../../src/cv/pieceFinder';
 import { withScope } from '../../src/cv/scope';
 import type { SmallRgb } from '../../src/cv/tableModel';
+import { generatePuzzle } from '../synth/index';
 import type { Cv } from './cv';
 import { rng } from './images';
 
@@ -54,6 +55,74 @@ export function rect(x0: number, y0: number, x1: number, y1: number): Pick<Thing
 /** A loose piece with a clear cut line and shadow. */
 export function piece(at: Point, rgb: Thing['rgb'], more: Partial<Thing> = {}): Thing {
   return { ...pieceShape(at), rgb, rim: { px: 1.5, dark: 0.72 }, shadow: { px: 3, dark: 0.75 }, ...more };
+}
+
+/** A piece cut like a real one, with knobs and hollows. */
+export interface CutPiece extends Thing {
+  /** Its true outline (flat, photo px). */
+  o: number[];
+}
+
+/** 80 pieces with a knob or a hollow on each side (a few are edge pieces), by a puzzle maker's die (test/synth); mm round their middles. */
+let dies: number[][] | null = null;
+
+/** Piece `die` of these, turned by some degrees, with its middle at a point (4 px per mm). */
+export function cutPiece(die: number, at: Point, turn: number, rgb: Thing['rgb'], more: Partial<Thing> = {}): CutPiece {
+  dies ??= generatePuzzle({ cols: 10, rows: 8, cellMm: [18.2, 18.2], seed: 5 }).pieces.map((p) => p.outlineMm);
+  const mm = dies[die % dies.length]!;
+  const mid = measure(mm);
+  const [c, s] = [4 * Math.cos((turn * Math.PI) / 180), 4 * Math.sin((turn * Math.PI) / 180)];
+  const o: number[] = [];
+  for (let i = 0; i < mm.length; i += 2) {
+    const [x, y] = [mm[i]! - mid.x, mm[i + 1]! - mid.y];
+    o.push(at[0] + c * x - s * y, at[1] + s * x + c * y);
+  }
+  const xs = o.filter((_, i) => i % 2 === 0);
+  const ys = o.filter((_, i) => i % 2 === 1);
+  const [x0, y0] = [Math.floor(Math.min(...xs)) - 1, Math.floor(Math.min(...ys)) - 1];
+  const [w, h] = [Math.ceil(Math.max(...xs)) + 2 - x0, Math.ceil(Math.max(...ys)) + 2 - y0];
+  const m = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (inOutline(o, x + x0, y + y0)) m[y * w + x] = 1;
+  return {
+    has: (x, y) => x >= x0 && y >= y0 && x < x0 + w && y < y0 + h && m[Math.floor(y - y0) * w + Math.floor(x - x0)] === 1,
+    box: [x0, y0, x0 + w, y0 + h],
+    rgb,
+    rim: { px: 1.5, dark: 0.72 },
+    shadow: { px: 3, dark: 0.75 },
+    o,
+    ...more,
+  };
+}
+
+/**
+ * `n` pieces pushed together round a point, each turned at random: each touches one or more of the others. `into`: so far (px) they are
+ * pushed on then, on top of those that lie there.
+ */
+export function pushedTogether(seed: number, n: number, [cx, cy]: Point, colours: Array<Thing['rgb']>, into = 0): CutPiece[] {
+  const r = rng(seed);
+  const out: CutPiece[] = [];
+  for (let i = 0; i < n; i++) {
+    const [die, turn, way] = [Math.floor(r() * 80), r() * 360, r() * 2 * Math.PI];
+    const put = (d: number) => cutPiece(die, [Math.round(cx + d * Math.cos(way)), Math.round(cy + d * Math.sin(way))], turn, colours[i % colours.length]!);
+    if (!i) {
+      out.push(put(0));
+      continue;
+    }
+    // From outside inwards, until it is against another one.
+    let d = 90 * Math.sqrt(n) + 100;
+    const meets = (q: CutPiece) =>
+      out.some((p) => {
+        for (let y = Math.max(p.box[1], q.box[1]); y < Math.min(p.box[3], q.box[3]); y++)
+          for (let x = Math.max(p.box[0], q.box[0]); x < Math.min(p.box[2], q.box[2]); x++) if (p.has(x, y) && q.has(x, y)) return true;
+        return false;
+      });
+    for (const step of [16, 4, 1]) {
+      while (d > 0 && !meets(put(d))) d -= step;
+      d += step;
+    }
+    out.push(put(d - into));
+  }
+  return out;
 }
 
 export interface DrawOptions {

@@ -6,9 +6,32 @@ The steps for the newest part are also inside the app: tap the round **🧪** bu
 
 1. On Wi-Fi, open the app and leave it open for about 15 seconds. When the banner **"A new version of Puzzle Lens is ready"** shows, tap **Reload**.
 2. No banner? Close the app completely (swipe it up and away), open it again and wait again.
-3. Tap **🧪**: the page must start with **"M10, part 8"**. If it doesn't, send me a screenshot of **Settings** (the version is there).
+3. Tap **🧪**: the page must start with **"M10, part 9"**. If it doesn't, send me a screenshot of **Settings** (the version is there).
 
 (Parts 1 to 4 reached your iPhone together on 2026-12-22: until then one small file was missing on the website, my mistake.)
+
+## Part 9: heaps, box lids and touching pieces
+
+**New:** the app finds pieces in a heap, in a box lid or a tray, and pieces that touch each other, each with its own outline.
+
+**Why:** until now the app told a piece from the table by its colour. In a heap there is no table between the pieces, so a heap was one big thing. In a brown lid the table's colour isn't there at all, so those pieces were mostly left out: on your 5 older photos with heaps, lids and trays the app missed 141 of 366 pieces.
+
+**How:** every piece has a rim of its own, a dark cut side and a light edge, also where it lies on others. The app cuts such a place along these rims into small patches and puts those together again that look like one whole piece: about as big as one, with four corners, with knobs. What is built into the puzzle, the bare table between pieces and the lid itself are left out.
+
+**Measured on your photos:** outlined one by one 170 → 277 of 366 on those 5 photos (missed 141 → 58), and 1,307 → 1,311 of 1,316 on the 11 skyline photos. On 9 skyline photos I put 5 to 12 of the pieces together on the Mac so that they touch: 91 → 206 of 225 get an outline of their own.
+
+Tap **Whole table** above the big button before every photo here (after the first photo the app changes to Close-ups by itself).
+
+1. In a puzzle with nothing scanned yet, spread **20 pieces** a little apart. Beside them push **10 pieces** together into a loose heap (a few may lie a little on each other), and put **10 more** into the box lid. Take one photo from straight above with all of it.
+2. Does the card say about 40 pieces (36 to 42 is fine)?
+3. **See photo**: does each piece in the heap that you can see whole have an outline of its own? And each piece in the lid?
+4. Is there no outline on the lid itself, its walls or its print?
+5. Leave everything where it is and take a second photo with the phone a hand's width further to one side. Does the card say nothing about new pieces, or at most 1 or 2?
+6. Spread the heap apart and take one more photo. Is the number of pieces on the **Table** tab right, or within one or two of it?
+7. If your puzzle is half built: put **5 loose pieces** in its holes and against its edge, and take a photo of all of it in a **new** puzzle. Do the 5 have outlines, and the built pieces none?
+8. Send a screenshot of any piece in the heap or the lid that you can see whole but that has no outline, and of any outline that isn't on a piece.
+
+**Still to do:** a piece half under others gets an outline of what shows of it, and the "?" can't tell yet which ones these are.
 
 ## Part 8: a piece with a "?" gets its full outline
 

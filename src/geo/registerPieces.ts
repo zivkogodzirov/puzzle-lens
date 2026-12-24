@@ -12,10 +12,10 @@
  *     shortlisted partners (c1, c2): the 2-point similarity (any rotation, scale in `scaleRange`),
  *     kept only if both areas agree with the scale (area ∝ scale²).
  *  3. Score: found centres mapped by the similarity that land within `tol` of a catalog centre
- *     whose colour also agrees (one-to-one). Best hypothesis wins.
- *  4. Refine: least-squares similarity on the inliers, then a homography (the table is a plane, the
+ *     whose colour also agrees (one-to-one).
+ *  4. Refine the best hypothesis: least-squares similarity on the inliers, then a homography (the table is a plane, the
  *     phone a little tilted) once there are ≥ 8 well-spread inliers, re-collecting inliers with a
- *     tighter tolerance each round.
+ *     tighter tolerance each round. When too few pieces agree with it, the next best ones too, each from its own pair outwards (REG.refine).
  *  5. Refuse (null) unless enough pieces agree: ≥ `minInliers` and ≥ `minInlierShare` of the usable
  *     found pieces (a photo of different pieces gets a few chance matches only).
  */
@@ -183,6 +183,16 @@ export const REG = {
   areaTol: 0.4,
   minInliers: 6,
   minInlierShare: 0.35,
+  /**
+   * This many of the best hypotheses are refined, each from the pieces near its pair outwards (within `grow` × the pitch, then further). Seen
+   * at an angle, a map from two neighbours fits only the pieces round them, and on a table with pieces in rows a wrong one fits as many by
+   * chance (IMG_9381 → 9382 was never placed with only the best one refined).
+   */
+  refine: 40,
+  /** …unless this share of the pieces agrees with the first. One of the others needs this share: with 20 pieces a wrong table fits a third now and then. */
+  sure: 0.6,
+  other: 0.5,
+  grow: [4, 8, 16],
 };
 
 export function registerPieces(found: RegFoundPiece[], catalog: RegCatalogPiece[], opts: RegisterOptions = {}): Registration | null {
@@ -222,11 +232,13 @@ export function registerPieces(found: RegFoundPiece[], catalog: RegCatalogPiece[
   );
 
   const tmp: number[] = [];
-  /** One-to-one matches of found centres under H (nearest first), within tol, colour agreeing. */
-  const collect = (H: Mat3, tol: number): Array<[number, number, number]> => {
+  /** One-to-one matches of found centres under H (nearest first), within tol, colour agreeing; `near`: only within a radius (photo mm) of a point. */
+  const collect = (H: Mat3, tol: number, near?: { at: Vec2; r: number }): Array<[number, number, number]> => {
     const cands: Array<[number, number, number]> = [];
     for (const i of use) {
-      const q = applyH(H, found[i]!.centreMm);
+      const c = found[i]!.centreMm;
+      if (near && Math.hypot(c[0] - near.at[0], c[1] - near.at[1]) > near.r) continue;
+      const q = applyH(H, c);
       for (const j of grid.near(q, tol, tmp)) {
         if (colD[i * cat.length + j]! > REG.maxColour) continue;
         cands.push([i, j, Math.hypot(q[0] - catPts[j]![0], q[1] - catPts[j]![1])]);
@@ -267,9 +279,8 @@ export function registerPieces(found: RegFoundPiece[], catalog: RegCatalogPiece[
     return n;
   };
 
-  // 2–3. Hypotheses from pairs of neighbouring pieces.
-  let bestH: Mat3 | null = null;
-  let bestN = 0;
+  // 2–3. Hypotheses from pairs of neighbouring pieces: the best few.
+  const best: Array<{ H: Mat3; n: number; at: Vec2 }> = [];
   const tolS = REG.tolScore * pitch;
   for (let t = 0; t < draws; t++) {
     const a = Math.floor(rand() * use.length);
@@ -299,20 +310,22 @@ export function registerPieces(found: RegFoundPiece[], catalog: RegCatalogPiece[
         const sb = s * Math.sin(th);
         const H = sim(ca, sb, c1.table.x - (ca * f1.centreMm[0] - sb * f1.centreMm[1]), c1.table.y - (sb * f1.centreMm[0] + ca * f1.centreMm[1]));
         const n = countInliers(H, tolS);
-        if (n > bestN) {
-          bestN = n;
-          bestH = H;
-        }
+        if (best.length === REG.refine && n <= best[best.length - 1]!.n) continue;
+        // (The first of equals stays in front.)
+        let k = best.length;
+        while (k > 0 && best[k - 1]!.n < n) k--;
+        best.splice(k, 0, { H, n, at: [(f1.centreMm[0] + f2.centreMm[0]) / 2, (f1.centreMm[1] + f2.centreMm[1]) / 2] });
+        if (best.length > REG.refine) best.pop();
       }
     }
-    if (bestN >= 0.85 * use.length) break;
+    if (best.length && best[0]!.n >= 0.85 * use.length) break;
   }
-  if (!bestH || bestN < (opts.minInliers ?? REG.minInliers)) return null;
+  const minInliers = opts.minInliers ?? REG.minInliers;
+  if (!best.length || best[0]!.n < minInliers) return null;
 
   // 4. Refine: similarity, then homography when there are enough spread-out inliers.
-  let H = bestH;
-  let inl = collect(H, tolS);
-  for (const k of REG.tolRefine) {
+  type Fit = { H: Mat3; inl: Array<[number, number, number]> };
+  const better = ({ inl }: Fit, tol: number, near?: { at: Vec2; r: number }): Fit | null => {
     const src = inl.map(([i]) => found[i]!.centreMm);
     const dst = inl.map(([, j]) => catPts[j]!);
     let next: Mat3 | null = null;
@@ -329,16 +342,35 @@ export function registerPieces(found: RegFoundPiece[], catalog: RegCatalogPiece[
       }
     }
     next ??= fitSimilarity(src, dst);
-    if (!next) break;
-    const more = collect(next, k * pitch);
-    if (more.length < Math.min(inl.length, opts.minInliers ?? REG.minInliers)) break;
-    H = next;
-    inl = more;
-  }
+    if (!next) return null;
+    const more = collect(next, tol, near);
+    return more.length < Math.min(inl.length, minInliers) ? null : { H: next, inl: more };
+  };
+  const refined = (first: Fit): Fit => {
+    let fit = first;
+    for (const k of REG.tolRefine) {
+      const next = better(fit, k * pitch);
+      if (!next) break;
+      fit = next;
+    }
+    return fit;
+  };
+  let fit = refined({ H: best[0]!.H, inl: collect(best[0]!.H, tolS) });
+  // Not enough of them agree: the others too, each from its own pair outwards.
+  if (fit.inl.length < REG.sure * use.length)
+    for (const { H, at } of best) {
+      const scale = scaleRot(H, at).scale;
+      let one: Fit | null = { H, inl: collect(H, tolS, { at, r: (REG.grow[0]! * pitch) / scale }) };
+      for (const g of REG.grow) if (one && one.inl.length >= 2) one = better(one, tolS, { at, r: (g * pitch) / scale }) ?? one;
+      if (!one || one.inl.length < 2) continue;
+      one = refined(one);
+      if (one.inl.length > fit.inl.length && one.inl.length >= REG.other * use.length) fit = one;
+    }
+  const { H, inl } = fit;
 
   // 5. Accept or refuse.
   const share = inl.length / use.length;
-  if (inl.length < (opts.minInliers ?? REG.minInliers) || share < (opts.minInlierShare ?? REG.minInlierShare)) return null;
+  if (inl.length < minInliers || share < (opts.minInlierShare ?? REG.minInlierShare)) return null;
   const errs = inl.map(([i, j]) => {
     const q = applyH(H, found[i]!.centreMm);
     return Math.hypot(q[0] - catPts[j]![0], q[1] - catPts[j]![1]);

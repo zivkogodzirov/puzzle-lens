@@ -10,7 +10,7 @@
  "picture": [],
  "holes": [],
  "ignore": [],
- "wrongOutlines": [1082, 1034, 1297, 1454],
+ "wrongOutlines": [1082, 1034],
  "openOutlines": [],
  "pieces": [
   {"x": 1158, "y": 230, "tag": "single"},

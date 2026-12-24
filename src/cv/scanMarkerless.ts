@@ -17,10 +17,19 @@
  *  5. Outlines and centres are mapped into the catalog frame; area, size and angle recomputed there.
  */
 import { readShape, READ_OK } from './shapeRead';
-import { insideShare, refineClumps, withDoubt, type Refined } from './splitClumps';
+import { insideShare, localPieceArea, refineClumps, withDoubt, type Refined } from './splitClumps';
 import type { Cv } from './loadCv';
 import type { PixelBuffer } from './frameAnalyser';
-import { DEFAULT_PITCH_MM, estimatePxPerMm, findPieces, minAreaRect, type FindResult, type FoundPiece, type FoundRegion } from './pieceFinder';
+import {
+  DEFAULT_PITCH_MM,
+  estimatePxPerMm,
+  findPieces,
+  minAreaRect,
+  polyAreaCentroid,
+  type FindResult,
+  type FoundPiece,
+  type FoundRegion,
+} from './pieceFinder';
 import { applyH, IDENTITY, invertH, mulH } from '../geo/homography';
 import { restIn } from '../geo/outlines';
 import { nominalIntrinsics } from '../geo/pose';
@@ -93,6 +102,8 @@ export interface ScanMarkerlessResult {
   isNewFrame: boolean;
   /** The scale was measured from pale outlines only (WEAK_SCALE). */
   paleScale?: boolean;
+  /** The first look could not measure the scale: it comes from outlines by their rims, on a rough table, found at a scale that was a guess. */
+  guessed?: boolean;
   /** Of the catalog's pieces given with an outline: those whose spot is seen empty in this photo. */
   gone?: string[];
   /** Photo px per catalog mm (null when not registered). */
@@ -126,7 +137,8 @@ export const REAL_PIECE_AREA_SHARE = 0.79;
  * `part`. Whole pieces on the owner's photos read 0.73 and up at the app's 4032 px (IMG_9224, a
  * tilted photo; 0.77+ on the others); 12 synthetic overview photos: 12 marked, none a whole piece.
  * Partial outlines at 0.7–0.8 can't be told from whole pieces by size. Needs `minSingles` single
- * pieces for the median.
+ * pieces for the median. On a slanted photo the far pieces are that much smaller, too (M10 part 9: five
+ * whole ones on IMG_9224): one as big as the pieces near it is whole.
  */
 export const PART_OUTLINE = { minShare: 0.6, minSingles: 8 };
 
@@ -139,8 +151,11 @@ export const PART_OUTLINE = { minShare: 0.6, minSingles: 8 };
  */
 export const WEAK_SCALE = { minPieces: 6, minShare: 0.7, upper: 0.75 };
 
-/** Marks single pieces much smaller than the photo's others as found only in part (see PART_OUTLINE). */
-export function flagPartOutlines<T extends Pick<FoundPiece, 'areaMm2' | 'flags' | 'byEdge'>>(pieces: T[]): T[] {
+/** Marks single pieces much smaller than the photo's others as found only in part (see PART_OUTLINE). `near`: a single piece's size (px²) at a point. */
+export function flagPartOutlines<T extends Pick<FoundPiece, 'areaMm2' | 'flags' | 'byEdge'> & { outlineImg?: number[] }>(
+  pieces: T[],
+  near: ReturnType<typeof localPieceArea> = null,
+): T[] {
   const single = (p: T) => !p.flags.cut && !p.flags.clump && !p.flags.weak && p.areaMm2 > 0;
   // The median from whole outlines only (not pieces cut from touching ones or found by their edges).
   const areas = pieces
@@ -149,7 +164,13 @@ export function flagPartOutlines<T extends Pick<FoundPiece, 'areaMm2' | 'flags' 
     .sort((a, b) => a - b);
   if (areas.length < PART_OUTLINE.minSingles) return pieces;
   const limit = PART_OUTLINE.minShare * areas[areas.length >> 1]!;
-  return pieces.map((p) => (single(p) && p.areaMm2 < limit ? { ...p, flags: { ...p.flags, weak: true, part: true } } : p));
+  const small = (p: T) => {
+    if (!single(p) || p.areaMm2 >= limit) return false;
+    if (!near || !p.outlineImg) return true;
+    const { area, cx, cy } = polyAreaCentroid(p.outlineImg);
+    return area < PART_OUTLINE.minShare * near(cx, cy);
+  };
+  return pieces.map((p) => (small(p) ? { ...p, flags: { ...p.flags, weak: true, part: true } } : p));
 }
 
 /** A known piece as this photo shows its spot (px). */
@@ -396,6 +417,16 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
     return r;
   };
   res = look(res);
+  if (res.rough) {
+    // On a rough table the first outlines are too small or too big, and so was the scale: measured again from the ones by their rims.
+    const again = measureScale(res.pieces, ppm, pitch, share);
+    if (again && Math.abs(again / ppm - 1) <= RESCALE_LIMIT) {
+      res = rescale(res, ppm / again);
+      ppm = again;
+      frame = scaleFrame(W, H, ppm);
+    }
+  }
+  const guessed = !measured && Boolean(res.rough);
   let paleScale = false;
   if (!measured) {
     // Still no scale. A photo of pale pieces only: the weak outlines, now that all are there.
@@ -468,6 +499,7 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
     registered: false,
     isNewFrame: false,
     paleScale,
+    guessed,
     pxPerMm: null,
     inliers: 0,
     rmsMm: 0,
@@ -487,7 +519,13 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
         res.pieces.filter((p) => !p.byEdge),
         { W, H, zoom: opts.zoom, pxPerMm: ppm },
       ) ?? IDENTITY;
-    const pieces = marked(flagPartOutlines(finish((_, split) => split()).map((p) => mapPiece(p, Hr))));
+    const all = finish((_, split) => split());
+    const pieces = marked(
+      flagPartOutlines(
+        all.map((p) => mapPiece(p, Hr)),
+        localPieceArea(all),
+      ),
+    );
     timings.total = performance.now() - T0;
     return {
       pieces,
@@ -497,6 +535,7 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
       registered: true,
       isNewFrame: true,
       paleScale,
+      guessed,
       pxPerMm: ppm,
       inliers: 0,
       rmsMm: 0,
@@ -527,7 +566,13 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
   const known = knownSpots(onTable, imgToCatalog);
   const bare = res.check?.empty(known.map((k) => k.outline));
   const gone = bare && known.filter((_, i) => bare[i]).map((k) => k.piece.id);
-  const pieces = marked(flagPartOutlines(finish((p, split) => besideKnown(p, split, known, Hc)).map((p) => mapPiece(p, Hc))));
+  const all = finish((p, split) => besideKnown(p, split, known, Hc));
+  const pieces = marked(
+    flagPartOutlines(
+      all.map((p) => mapPiece(p, Hc)),
+      localPieceArea(all),
+    ),
+  );
   t = performance.now();
   timings.total = t - T0;
   return {
@@ -539,6 +584,7 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
     registered: true,
     isNewFrame: false,
     paleScale,
+    guessed,
     pxPerMm: ppm / reg.scale,
     inliers: reg.inliers.length,
     rmsMm: reg.rmsMm,
@@ -764,15 +810,17 @@ function planeFit(pts: Array<{ x: number; y: number; l: number }>): number[] | n
 /** Rescales a result's mm outputs by k (the provisional frame is linear about the image centre). */
 function rescale<T extends Pick<FindResult, 'pieces' | 'regions' | 'second'>>(r: T, k: number): T {
   const sc = (v: number[]) => v.map((x) => x * k);
+  const one = (p: FoundPiece): FoundPiece => ({
+    ...p,
+    outlineMm: sc(p.outlineMm),
+    centreMm: [p.centreMm[0] * k, p.centreMm[1] * k],
+    areaMm2: p.areaMm2 * k * k,
+    sizeMm: [p.sizeMm[0] * k, p.sizeMm[1] * k],
+    ...(p.apart && { apart: p.apart.map(one) }),
+  });
   return {
     ...r,
-    pieces: r.pieces.map((p) => ({
-      ...p,
-      outlineMm: sc(p.outlineMm),
-      centreMm: [p.centreMm[0] * k, p.centreMm[1] * k] as Vec2,
-      areaMm2: p.areaMm2 * k * k,
-      sizeMm: [p.sizeMm[0] * k, p.sizeMm[1] * k] as Vec2,
-    })),
+    pieces: r.pieces.map(one),
     regions: r.regions.map((g) => ({ ...g, outlineMm: sc(g.outlineMm), areaMm2: g.areaMm2 * k * k })),
     second: r.second && (() => rescale(r.second!(), k)),
   };

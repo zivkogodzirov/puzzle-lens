@@ -16,11 +16,14 @@ const AT: Point[] = [0, 1, 2, 3, 4].flatMap((j) =>
   [0, 1, 2, 3, 4, 5].map((i): Point => [170 + i * 240 + 17 * ((j * 3 + i * 5) % 5), 140 + j * 225 + 13 * ((j * 2 + i * 3) % 7)]),
 );
 
-/** The table with some of its pieces elsewhere or gone (null), everything moved by (dx, dy), as a photo `scale` × as big as drawn. */
-function photo(other: Record<number, Point | null>, [dx, dy]: Point, scale: number): Buffer {
+/**
+ * The table with some of its pieces elsewhere or gone (null), everything moved by (dx, dy), as a photo `scale` × as big as drawn. `bare`:
+ * these have no dark side and no shadow, so that no line shows between two of them that touch.
+ */
+function photo(other: Record<number, Point | null>, [dx, dy]: Point, scale: number, bare: number[] = []): Buffer {
   const things = AT.flatMap((usual, i) => {
     const at = other[i] === undefined ? usual : other[i];
-    return at ? [piece([at[0] + dx, at[1] + dy], i % 2 ? PALE : DARK)] : [];
+    return at ? [piece([at[0] + dx, at[1] + dy], i % 2 ? PALE : DARK, bare.includes(i) ? { rim: undefined, shadow: undefined } : {})] : [];
   });
   const img = drawTable(things);
   const drawn = createCanvas(img.width, img.height);
@@ -150,10 +153,10 @@ test.describe('the table changes between two photos', () => {
     await choose(page, 1, photo({ 7: null, 8: null, 14: null }, [0, 0], 2));
     await expect(note).toContainText('Found 27 pieces', { timeout: 150_000 });
 
-    // Two more dark ones, the knob of one against the other's side; and a dark one is taken away. All look alike: it could be one of these
-    // two, so they stay together.
+    // Two more dark ones, the knob of one against the other's side and no line between them; and a dark one is taken away. All look alike:
+    // it could be one of these two, so they stay together.
     const [x, y] = AT[7]!;
-    await choose(page, 2, photo({ 7: null, 8: [x, y], 14: [x + 88, y], 26: null }, [0, 0], 2));
+    await choose(page, 2, photo({ 7: null, 8: [x, y], 14: [x + 88, y], 26: null }, [0, 0], 2, [8, 14]));
     await expect(note).toContainText('Found about 28 pieces', { timeout: 60_000 });
     await expect(note).toContainText('1 spot where pieces touch');
     await expect(note).toContainText('1 piece is no longer where it was');

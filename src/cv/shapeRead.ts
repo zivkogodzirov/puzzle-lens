@@ -276,37 +276,50 @@ export function readShape(outline: ArrayLike<number>, cellMm?: Vec2 | null): Sha
   };
   let best: { idx: number[]; score: number; rect: number } | null = null;
   const C = cand.length;
+  // Each side spans a reasonable share of the outline (a side with a tab can be ~40 %).
+  const span = (i0: number, i1: number) => {
+    const n = (i1 - i0 + N) % N;
+    return n < 0.08 * N ? -1 : n > 0.5 * N ? 1 : 0;
+  };
+  /** How far the turn at v, coming from u and going on to q, is from a right angle (degrees); null when it is no turn outwards. */
+  const offRight = (u: Vec2, v: Vec2, q: Vec2): number | null => {
+    const e0x = v[0] - u[0];
+    const e0y = v[1] - u[1];
+    const e1x = q[0] - v[0];
+    const e1y = q[1] - v[1];
+    const cr = e0x * e1y - e0y * e1x;
+    if (cr <= 0) return null;
+    return Math.abs((Math.atan2(cr, e0x * e1x + e0y * e1y) * 180) / Math.PI - 90);
+  };
+  // No set of corners scores more than its angles allow: what can't beat the best one so far is not looked at closer.
+  const hopeless = (pen: number) => best !== null && Math.exp(-pen / 40) <= best.score;
+  const pts = cand.map(at);
   for (let a = 0; a < C; a++)
-    for (let b = a + 1; b < C; b++)
-      for (let c = b + 1; c < C; c++)
+    for (let b = a + 1; b < C; b++) {
+      const ab = span(cand[a]!, cand[b]!);
+      if (ab > 0) break;
+      if (ab) continue;
+      for (let c = b + 1; c < C; c++) {
+        const bc = span(cand[b]!, cand[c]!);
+        if (bc > 0) break;
+        if (bc) continue;
+        const atB = offRight(pts[a]!, pts[b]!, pts[c]!);
+        if (atB === null || hopeless(atB)) continue;
         for (let d = c + 1; d < C; d++) {
+          const cd = span(cand[c]!, cand[d]!);
+          if (cd > 0) break;
+          if (cd || span(cand[d]!, cand[a]!)) continue;
+          const atC = offRight(pts[b]!, pts[c]!, pts[d]!);
+          if (atC === null || hopeless(atB + atC)) continue;
+          const atD = offRight(pts[c]!, pts[d]!, pts[a]!);
+          if (atD === null) continue;
+          const atA = offRight(pts[d]!, pts[a]!, pts[b]!);
+          if (atA === null) continue;
+          const angPen = atA + atB + atC + atD;
+          if (hopeless(angPen)) continue;
           const idx = [cand[a]!, cand[b]!, cand[c]!, cand[d]!];
-          // Each side spans a reasonable share of the outline (a side with a tab can be ~40 %).
-          let bad = false;
-          for (let s = 0; s < 4; s++) {
-            const span = (idx[(s + 1) % 4]! - idx[s]! + N) % N;
-            if (span < 0.08 * N || span > 0.5 * N) bad = true;
-          }
-          if (bad) continue;
-          const P = idx.map(at);
-          const lens: number[] = [];
-          let angPen = 0;
-          let convex = true;
-          for (let s = 0; s < 4; s++) {
-            const u = P[s]!;
-            const v = P[(s + 1) % 4]!;
-            const q = P[(s + 3) % 4]!;
-            lens.push(Math.hypot(v[0] - u[0], v[1] - u[1]));
-            const e1x = v[0] - u[0];
-            const e1y = v[1] - u[1];
-            const e0x = u[0] - q[0];
-            const e0y = u[1] - q[1];
-            const cr = e0x * e1y - e0y * e1x;
-            if (cr <= 0) convex = false;
-            const ang = (Math.atan2(cr, e0x * e1x + e0y * e1y) * 180) / Math.PI;
-            angPen += Math.abs(ang - 90);
-          }
-          if (!convex) continue;
+          const P = [pts[a]!, pts[b]!, pts[c]!, pts[d]!];
+          const lens = P.map((u, s) => Math.hypot(P[(s + 1) % 4]![0] - u[0], P[(s + 1) % 4]![1] - u[1]));
           const opp = Math.abs(lens[0]! - lens[2]!) / Math.max(lens[0]!, lens[2]!) + Math.abs(lens[1]! - lens[3]!) / Math.max(lens[1]!, lens[3]!);
           let sizePen = 0;
           if (cellMm) {
@@ -325,6 +338,8 @@ export function readShape(outline: ArrayLike<number>, cellMm?: Vec2 | null): Sha
             const h0 = (lens[1]! + lens[3]!) / 2;
             sizePen = Math.max(0, Math.max(w0, h0) / Math.min(w0, h0) - 1.3);
           }
+          const rect = Math.exp(-angPen / 40) * Math.exp(-opp / 0.25) * Math.exp(-sizePen / 0.2);
+          if (best && rect <= best.score) continue;
           let shoulder = 0;
           for (let s = 0; s < 4; s++) shoulder += fit(idx[s]!, idx[(s + 1) % 4]!).shoulder;
           shoulder /= 4;
@@ -332,10 +347,11 @@ export function readShape(outline: ArrayLike<number>, cellMm?: Vec2 | null): Sha
           let sharp = 0;
           for (const i of idx) sharp += Math.min(1, turn[i]! / 80);
           sharp /= 4;
-          const rect = Math.exp(-angPen / 40) * Math.exp(-opp / 0.25) * Math.exp(-sizePen / 0.2);
           const score = rect * (0.3 + 0.7 * shoulder) * (0.5 + 0.5 * sharp);
           if (!best || score > best.score) best = { idx, score, rect: rect * (0.3 + 0.7 * shoulder) };
         }
+      }
+    }
   if (!best) return null;
 
   // 4. Sides.

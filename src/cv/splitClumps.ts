@@ -693,12 +693,18 @@ export interface RefineContext {
   regions: FoundRegion[];
 }
 
+/** A piece as it was found first: before its outline was drawn anew, or another one by its rim took its place. */
+const foundFirst = (p: FoundPiece): FoundPiece => {
+  const before = p.redrawn ?? p.first;
+  return before ? foundFirst(before) : p;
+};
+
 /**
- * The single pieces that tell how big a piece is. Those drawn anew (redrawOutline.ts) as they were found first: with their new outlines, or
- * without them, the size comes out a little different, and some touching pieces were cut at the wrong place or not at all then.
+ * The single pieces that tell how big a piece is. Those with a new outline (redrawOutline.ts, rimLook) as they were found first:
+ * with the new ones, or without them, the size comes out a little different, and some touching pieces were cut at the wrong place or not at all then.
  */
 const cleanSingles = (pieces: FoundPiece[]): FoundPiece[] =>
-  pieces.map((p) => p.redrawn ?? p).filter((p) => !p.flags.cut && !p.flags.clump && !p.flags.weak && !p.flags.part && !p.byEdge);
+  pieces.map(foundFirst).filter((p) => !p.byRim && !p.rest && !p.flags.cut && !p.flags.clump && !p.flags.weak && !p.flags.part && !p.byEdge);
 
 /** Single-piece area (photo px²) across the photo: a trimmed plane fit of log(area) over clean single pieces (a tilted phone sees nearer pieces bigger). */
 export function localPieceArea(pieces: FoundPiece[]): ((x: number, y: number) => number) | null {
@@ -1113,7 +1119,7 @@ export function refineClumps(rgba: PixelBuffer, pieces: FoundPiece[], ctx: Refin
     const whole = () =>
       !p.byEdge && (own ? isWholePiece(own, sideOwn, SPLIT.whole.side[1], fit) : sideMm > 0 && isWholePiece(p.outlineMm, sideMm, SPLIT.rescueSide, fit));
     if (touching === 1) single.set(est, () => (whole() ? false : rel <= 1 + SPLIT.kMargin ? true : null));
-    if (near || solidity > SPLIT.partSolidity[1] || !aff) {
+    if (near || solidity > SPLIT.partSolidity[1] || !aff || p.rest) {
       stats.kept++;
       out.push(est);
       return;
@@ -1159,10 +1165,19 @@ export function refineClumps(rgba: PixelBuffer, pieces: FoundPiece[], ctx: Refin
     const k = Math.round(rel);
     const clearly = Math.abs(rel - k) <= SPLIT.kMargin;
     const sizes = (clearly ? [k] : [k, rel < k ? k - 1 : k + 1]).filter((n) => n >= 2 && n <= SPLIT.maxPieces);
-    if (sizeSure && sizes.length)
+    if (sizeSure && (sizes.length || p.apart))
       ways.set(est, () => {
         let parts: FoundPiece[] | null = null;
         for (const n of sizes) parts ??= splitBlob(rgba, r, p, aff, n, { sideR, sideMm, spurR, spurMin, whole: !clearly });
+        // Else the pieces that show by their rims (M10 part 9), and what is left: touching ones still, or about one piece ("?"). Only when
+        // these are as many as it holds: a pale one may not show. (`split`: on a later photo they are parts of the group, planMerge.)
+        const holds = (q: FoundPiece) => (q.rest ? Math.max(1, Math.round(Math.abs(polyArea(q.outlineImg)) / a1)) : 1);
+        if (!parts && p.apart && p.apart.reduce((n, q) => n + holds(q), 0) >= touching)
+          parts = p.apart.map((q) => {
+            const { clump, ...flags } = q.flags;
+            if (!q.rest) return { ...q, flags: { ...flags, split: true } };
+            return holds(q) > 1 ? { ...q, flags: { ...flags, clump, touching: holds(q) } } : withDoubt({ ...q, flags: { ...flags, split: true } }, true);
+          });
         // A part that lies in the outline of a piece found on its own (its other half in another colour, IMG_9127) is that piece.
         return (
           parts &&

@@ -28,7 +28,7 @@ async function photo(cv: Cv, name: string): Promise<PixelBuffer> {
   const s = 4032 / Math.max(img.width, img.height);
   return s >= 1 ? img : resizeBuffer(cv, img, 4, Math.round(img.width * s), Math.round(img.height * s), cv.INTER_AREA);
 }
-const clean = (r: SM.ScanMarkerlessResult) => r.pieces.filter((p) => !p.flags.cut && !p.flags.clump).length;
+const clean = (r: SM.ScanMarkerlessResult) => r.pieces.filter((p) => !p.flags.cut && !p.flags.clump && !p.rimOnly).length;
 /** A catalog of one piece that is in none of the photos. */
 const OTHER = [
   {
@@ -62,7 +62,7 @@ describe.skipIf(!has('IMG_9226'))('a stale scale hint (IMG_9226, taken from abou
     const est = vi.spyOn(PF, 'estimatePxPerMm');
     try {
       const { r } = scanFreePixels(cv, img, { ...PROJECT, catalog: [], scaleHint: hint });
-      // The hinted scan alone was unusable (1 clean piece of 59 on 2026-11-10).
+      // The hinted scan alone was unusable (1 clean piece of 59 on 2026-11-10; those found by their rims alone, M10 part 9, don't count).
       expect(clean(spy.mock.results[0]!.value as SM.ScanMarkerlessResult)).toBeLessThan(5);
       expect(spy).toHaveBeenCalledTimes(2);
       // Both scans ask for the scale pre-pass; it runs once.
@@ -167,28 +167,28 @@ describe.skipIf(!has('IMG_9244', 'IMG_9226'))('a finished puzzle photo after an 
       if (spoiledScale) {
         expect(loosePiecesBeside(r.unplaced ?? [], finished!)).toBe(0);
         // One more detection, at the puzzle's scale: about the 14 counted by eye (16 on 2026-11-10;
-        // 13–16 at the other scales this photo was scanned at).
+        // 13–16 at the other scales this photo was scanned at). Since M10 part 9 those in the box lid beside it, too: about 40 by eye.
         expect(find.mock.calls.at(-1)![2].pxPerMm).toBeCloseTo(own, 6);
       } else expect(looseFound).toBeUndefined();
       const loose = loosePiecesBeside(looseFound ?? r.unplaced ?? [], finished!);
-      expect(loose).toBeGreaterThanOrEqual(12);
-      expect(loose).toBeLessThanOrEqual(17);
+      expect(loose).toBeGreaterThanOrEqual(28);
+      expect(loose).toBeLessThanOrEqual(42);
     } finally {
       find.mockRestore();
     }
   }, 600_000);
 });
 
-describe.skipIf(!has('shot-9294', 'shot-9273', 'coin-shot-9262'))('a hint less than RESCALE_LIMIT off the nominal scale', () => {
+describe.skipIf(!has('shot-9273', 'coin-shot-9262'))('a hint less than RESCALE_LIMIT off the nominal scale', () => {
   it('can still spoil a photo, so it is scanned again without it there too (check 2026-11-10)', async () => {
     // Why the second scan is not skipped for hints near the nominal scale (review 2026-11-10: a
     // correct hint on an unusable photo costs a scan more): these photos came out unusable at a
-    // hint 15–28 % off the nominal 4 px/mm (scaled to the photo) and usable without it.
+    // hint 15–28 % off the nominal 4 px/mm (scaled to the photo) and usable without it. (Since M10 part 9 coin-shot-9262 is read
+    // right with the hint, too, and so is shot-9294 at 1.15: they need no second scan.)
     const cv = await getCv();
-    for (const [name, k, own] of [
-      ['shot-9294', 1.15, false],
-      ['shot-9273', 1.28, false],
-      ['coin-shot-9262', 0.85, true],
+    for (const [name, k, own, again] of [
+      ['shot-9273', 1.28, false, true],
+      ['coin-shot-9262', 0.85, true, false],
     ] as const) {
       const img = await photo(cv, name);
       const cat = own ? catalogOf(scanFreePixels(cv, img, { ...PROJECT, catalog: [] }).r) : { catalog: [], pitchMm: PROJECT.pitchMm };
@@ -196,8 +196,10 @@ describe.skipIf(!has('shot-9294', 'shot-9273', 'coin-shot-9262'))('a hint less t
       try {
         const { r } = scanFreePixels(cv, img, { ...PROJECT, ...cat, scaleHint: { pxPerMm: 4 * k, maxSide: 4032 } });
         const hinted = spy.mock.results[0]!.value as SM.ScanMarkerlessResult;
-        expect((hinted.registered ? hinted.pieces : (hinted.unplaced ?? [])).filter((p) => !p.flags.cut && !p.flags.clump).length, name).toBeLessThan(5);
-        expect(r.timings.retriedNoHint, name).toBe(1);
+        const n = clean({ ...hinted, pieces: hinted.registered ? hinted.pieces : (hinted.unplaced ?? []) });
+        if (again) expect(n, name).toBeLessThan(5);
+        else expect(n, name).toBeGreaterThanOrEqual(10);
+        expect(r.timings.retriedNoHint, name).toBe(again ? 1 : undefined);
         expect(r.registered, name).toBe(true);
         expect(clean(r), name).toBeGreaterThanOrEqual(10);
       } finally {

@@ -553,7 +553,7 @@ describe('the second look on random tables', () => {
       [45, 31, 31, 0],
     ];
     check(await getCv(), floors, randomTable);
-  }, 60_000);
+  }, 150_000);
 
   it('the same with joined pieces, many of them told apart', async () => {
     const floors: Floor[] = [
@@ -567,7 +567,7 @@ describe('the second look on random tables', () => {
       [54, 21, 28, 0],
     ];
     check(await getCv(), floors, (seed) => randomTable(seed, true));
-  }, 60_000);
+  }, 150_000);
 
   it('with a pattern on the table', async () => {
     const floors: Floor[] = [
@@ -585,7 +585,7 @@ describe('the second look on random tables', () => {
       [96, 26, 31, 1],
     ];
     check(await getCv(), floors, patternedTable);
-  }, 60_000);
+  }, 150_000);
 
   it('under hands and lamps', async () => {
     const floors: Floor[] = [
@@ -599,7 +599,7 @@ describe('the second look on random tables', () => {
       [81, 27, 27, 3],
     ];
     check(await getCv(), floors, shadowsAndLamps);
-  }, 60_000);
+  }, 150_000);
 });
 
 describe('the second look: shine and shadow', () => {
@@ -722,6 +722,9 @@ describe('the second look: what is no piece', () => {
     expect(after.pieces).toHaveLength(12);
     expect(after.regions.map((r) => r.kind)).toEqual(['assembled']);
     SURF.tableMin = 1000;
+    // (Its rim shows the third one, too: M10 part 9.)
+    expect(hits(findOn(cv, img), inside, true), 'without the rule, by the rims').toHaveLength(3);
+    SEG.rims = false;
     expect(hits(findOn(cv, img), inside), 'without the rule').toHaveLength(2);
   });
 

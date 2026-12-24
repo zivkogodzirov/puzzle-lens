@@ -251,7 +251,8 @@ describe.skipIf(photos.length === 0)('real photos, marker-free scan', () => {
         // M10 part 4: none (2 before). One was a second outline on a piece that has a whole one; the pale piece found at 0.16 of its
         // size is now outlined to 0.62 of it by its edges: still rough, still `weak`, and its shape reads as unsure.
         ['IMG_9127', 0],
-        ['IMG_9245', 2],
+        // M10 part 9: none (2 before): their rims show them whole.
+        ['IMG_9245', 0],
         ['IMG_9224', 0],
         ['IMG_9263', 0],
         ['IMG_9264', 0],

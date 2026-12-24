@@ -19,6 +19,7 @@ import {
   type PrePassMemo,
   type ScanMarkerlessResult,
 } from './scanMarkerless';
+import { localPieceArea } from './splitClumps';
 import type { TableModel } from '../project/types';
 
 export interface FreePixelsOptions {
@@ -64,11 +65,16 @@ const HINT_SAME = 0.1;
 // Not the pieces found by their edges alone (M10 part 4): at a wrong scale the second look finds "pieces" too (shot-9273 with a
 // stale hint: the 5th), and the photo would then not be scanned again. Unless there are so many of one size that the scale was
 // measured from them: a photo of pale pieces only.
-const clean = (r: ScanMarkerlessResult, pieces = r.pieces) =>
-  pieces.filter((p) => !p.flags.cut && !p.flags.clump && (!p.byEdge || r.paleScale)).length;
-const unusable = (r: ScanMarkerlessResult) => clean(r) < MIN_CLEAN_PIECES;
+const clean = (r: ScanMarkerlessResult, pieces = r.pieces) => pieces.filter((p) => !p.flags.cut && !p.flags.clump && (!p.byEdge || r.paleScale)).length;
+// Nor those found by their rims alone (M10 part 9): with a hint of 10.5 px/mm IMG_9226 had 5 of them beside its one clean piece.
+const tooFew = (r: ScanMarkerlessResult, pieces = r.pieces) =>
+  clean(
+    r,
+    pieces.filter((p) => !p.rimOnly),
+  ) < MIN_CLEAN_PIECES;
+const unusable = (r: ScanMarkerlessResult) => tooFew(r);
 /** Too few clean single pieces at the scale the scan settled on, whether it was placed or not. */
-const spoiled = (r: ScanMarkerlessResult) => clean(r, r.registered ? r.pieces : (r.unplaced ?? [])) < MIN_CLEAN_PIECES;
+const spoiled = (r: ScanMarkerlessResult) => tooFew(r, r.registered ? r.pieces : (r.unplaced ?? []));
 
 export function scanFreePixels(cv: Cv, rgba: PixelBuffer, opts: FreePixelsOptions): FreePixelsResult {
   const base = { catalog: opts.catalog, pitchMm: opts.pitchMm, zoom: opts.zoom, kind: opts.kind, table: opts.table };
@@ -106,9 +112,12 @@ export function scanFreePixels(cv: Cv, rgba: PixelBuffer, opts: FreePixelsOption
   // photo couldn't be used, try once more assuming the other zoom.
   // Only when it found too few single pieces to measure a scale (a wrong zoom guess); a photo
   // that was measured but didn't match is not retried (that would only double the time).
-  if (!finished && unusable(r)) {
+  // (Nor when its scale was only a guess on a rough table, M10 part 9: at a wrong one there are outlines by their rims, too.)
+  if (!finished && (unusable(r) || r.guessed)) {
     const other = scanMarkerless(cv, rgba, { ...base, zoom: opts.zoom >= 1.5 ? 1 : 2 });
-    if (!unusable(other)) {
+    // A measured scale is better than a guess. Else the one with more pieces: in a heap or a lid they are found by their rims only.
+    const better = r.guessed ? !other.guessed || unusable(r) : clean(other) > clean(r);
+    if (!unusable(other) && better) {
       r = { ...other, timings: { ...other.timings, retriedOtherZoom: 1 } };
       finished = finishedPuzzle(cv, rgba, r.regions, opts);
     }
@@ -131,7 +140,8 @@ function looseFromGridScale(cv: Cv, rgba: PixelBuffer, r: ScanMarkerlessResult, 
   const own = gridPxPerMm(finished, opts.pitchMm);
   if (!at || Math.abs(at / own - 1) <= RESCALE_LIMIT) return undefined;
   const pieceAreaMm2 = REAL_PIECE_AREA_SHARE * opts.pitchMm * opts.pitchMm;
-  return flagPartOutlines(findPiecesAt(cv, rgba, { pxPerMm: own, zoom: opts.zoom, table: opts.table, pieceAreaMm2 }).res.pieces);
+  const { pieces } = findPiecesAt(cv, rgba, { pxPerMm: own, zoom: opts.zoom, table: opts.table, pieceAreaMm2 }).res;
+  return flagPartOutlines(pieces, localPieceArea(pieces));
 }
 
 /** a is better than b: a finished puzzle, else placed, else more clean single pieces. */

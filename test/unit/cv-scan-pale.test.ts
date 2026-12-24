@@ -30,7 +30,8 @@ describe('scanMarkerless with the second look', () => {
     // One outline more, on a bit of shadow; the second look adds none.
     expect(r.pieces.length).toBeLessThanOrEqual(27);
     expect(r.pieces.filter((p) => p.byEdge && !at.some(([x, y]) => inOutline(p.outlineImg, x, y)))).toHaveLength(0);
-    expect(r.pieces.filter((p) => p.byEdge).length).toBeGreaterThanOrEqual(3);
+    // (Found by their edges, or by their rims in the shadows: M10 part 9.)
+    expect(r.pieces.filter((p) => p.byEdge || p.byRim).length).toBeGreaterThanOrEqual(3);
     expect(r.paleScale).toBe(false);
     // It goes from the worker to the page: no function may be left in it.
     expect(() => structuredClone(r)).not.toThrow();

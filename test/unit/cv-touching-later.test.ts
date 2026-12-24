@@ -3,8 +3,9 @@
  * what becomes of the list (src/project/catalog.ts), and what the photo and the result card show (src/app/photoPieces.ts). The rules
  * themselves: cv-split-clumps, project-catalog and app-photo-pieces.test.ts.
  */
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { shownCounts, shownPieces } from '../../src/app/photoPieces';
+import { SEG } from '../../src/cv/pieceFinder';
 import { scanMarkerless } from '../../src/cv/scanMarkerless';
 import { applyH } from '../../src/geo/homography';
 import { planMerge } from '../../src/project/catalog';
@@ -34,6 +35,9 @@ describe('touching pieces on a later photo', () => {
   let cv: Cv;
   beforeAll(async () => {
     cv = await getCv();
+  });
+  afterEach(() => {
+    SEG.rims = true;
   });
 
   /** One more photo of the table, as the app's Scan screen does it. */
@@ -69,7 +73,24 @@ describe('touching pieces on a later photo', () => {
   const at = (r: ReturnType<typeof add>['r'], x: number, y: number) =>
     r.pieces.filter((p) => inOutline(p.outlineImg, x, y)).map((p) => (p.flags.clump ? `touching ${p.flags.touching}` : p.flags.split ? 'part' : 'one'));
 
+  it('by their rims they are told apart at once, new and known ones (M10 part 9)', () => {
+    for (const [name, before, now, added] of [
+      ['a new one against a known one', {}, { 7: [X + AGAINST, Y] }, 1],
+      ['two known ones that touch now', { 7: [X + 102, Y] }, { 7: [X + AGAINST, Y] }, 0],
+      ['two known ones that came together', { 7: [X + 128, Y] }, { 7: [X + AGAINST, Y] }, 0],
+    ] as Array<[string, Record<number, Point | null>, Record<number, Point>, number]>) {
+      const known = add([], table(before)).rows;
+      const next = add(known, table(now, [20, -15]));
+      expect([at(next.r, X + 20, Y - 15), at(next.r, X + 20 + AGAINST, Y - 15)], name).toEqual([['one'], ['one']]);
+      expect(next.plan, name).toMatchObject({ missing: 0, pending: 0, spots: [] });
+      expect([next.plan.added.length, onTable(next.rows).length], name).toEqual([added, 29]);
+      expect(next.shown, name).toMatchObject({ count: 29, about: false, clumps: 0 });
+    }
+  }, 60_000);
+
+  // From here on without that, as where their rims don't show well enough.
   it('two new ones: told apart, and each on the list', () => {
+    SEG.rims = false;
     const known = add([], table({ 8: null })).rows;
     expect(known).toHaveLength(27);
     const next = add(known, table({ 7: [X, Y], 8: [X + AGAINST, Y] }, [20, -15]));
@@ -87,6 +108,7 @@ describe('touching pieces on a later photo', () => {
   }, 60_000);
 
   it('the same with a known piece away from its place: told apart as well, but for one that may be that piece', () => {
+    SEG.rims = false;
     const known = add([], table({ 8: null })).rows;
     const pushed = { 7: [X, Y] as Point, 8: [X + AGAINST, Y] as Point };
     // A dark one is gone: neither of the two is that one.
@@ -107,6 +129,7 @@ describe('touching pieces on a later photo', () => {
   }, 60_000);
 
   it('a new one against a known one: the new one is cut out, the known one stays as it was', () => {
+    SEG.rims = false;
     const known = add([], table({})).rows;
     expect(known).toHaveLength(28);
     const next = add(known, table({ 7: [X + AGAINST, Y] }, [20, -15]));
@@ -124,6 +147,7 @@ describe('touching pieces on a later photo', () => {
   }, 60_000);
 
   it('two known ones that touch now: shown as those two while they lie in their places, else as a spot to spread apart', () => {
+    SEG.rims = false;
     for (const [before, clear] of [
       [102, true],
       [128, false],
