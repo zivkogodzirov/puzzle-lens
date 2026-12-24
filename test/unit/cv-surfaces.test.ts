@@ -510,8 +510,9 @@ describe('the second look: pale pieces', () => {
     const later = findOn(cv, img, { secondLater: true });
     expect(later.pieces).toEqual(before.pieces);
     // With it comes the check of the outlines, for the end of the scan (cv-outline-check.test.ts).
-    const { check, ...found } = later.second!();
+    const { check, coins, ...found } = later.second!();
     expect(found).toEqual({ pieces: after.pieces, regions: after.regions });
+    expect(coins).toEqual([]);
     expect(check).toBeDefined();
     expect(after.second).toBeUndefined();
     expect(after.check).toBeUndefined();

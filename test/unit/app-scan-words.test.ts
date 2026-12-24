@@ -94,6 +94,22 @@ describe('the finished-puzzle note', () => {
     ]);
   });
 
+  it("spots like the table (a plain sky): the note says that the app can't tell, and the puzzle is not taken for complete (M10 part 10)", async () => {
+    const none = { gaps: [], gapSides: [], gapsPreview: [] };
+    expect(m.finishedLines(fin({ ...none, unsure: 12 }), project(true, 0)).slice(2)).toEqual([
+      "12 spots have almost the colour of your table, like a plain sky: the app can't tell if a piece is missing there. Please look yourself.",
+      'No other gaps found.',
+      'This photo is not added to your pieces.',
+    ]);
+    expect(m.finishedLines(fin({ unsure: 1 }), project(true, 0))[2]).toMatch(/^1 spot has almost the colour of your table/);
+    expect(m.puzzleComplete(fin(none))).toBe(true);
+    expect(m.puzzleComplete(fin({ ...none, unsure: 1 }))).toBe(false);
+    expect(m.puzzleComplete(fin())).toBe(false);
+    // Not marked as finished, and earlier saved spots stay.
+    const p = { id: 'x', openSpots: { gaps } } as never;
+    expect(await m.saveOpenSpots(p, fin({ ...none, unsure: 1 }))).toBe(p);
+  });
+
   it('pieces lying on the puzzle: its empty spots are not saved, and the note says why (review 2026-11-11)', async () => {
     const f = fin({ loose: 2, onPuzzle: 15 });
     expect(m.spotsComplete(f)).toBe(false);

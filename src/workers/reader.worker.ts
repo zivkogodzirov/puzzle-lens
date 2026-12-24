@@ -426,6 +426,7 @@ const api: ReaderApi = {
         seamStrength: finishedRaw.seamStrength,
         gaps: finishedRaw.gaps,
         gapSides: finishedRaw.gapSides,
+        unsure: finishedRaw.unsure,
         gapsPreview: finishedRaw.gapsPx.map(([x, y]) => [x * previewScale, y * previewScale] as [number, number]),
         cornersPreview: finishedRaw.cornersPx.map(([x, y]) => [x * previewScale, y * previewScale] as [number, number]),
         loose,

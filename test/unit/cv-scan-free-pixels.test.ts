@@ -113,6 +113,8 @@ const GRID: AssembledGrid = {
   gaps: [],
   gapsPx: [],
   gapSides: [],
+  sameLight: 0,
+  unsure: 0,
 };
 const ROW = {
   id: 'a',

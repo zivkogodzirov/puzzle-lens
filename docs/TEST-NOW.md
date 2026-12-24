@@ -1,4 +1,10 @@
-# M10, part 9: heaps, box lids and touching pieces (and M10 parts 1–8, M9 parts 1–6, M8 parts 1, 3 and 4, M7, M6, M5, still to check)
+# M10, part 10: missed holes, a coin, bare table (and M10 parts 1–9, M9 parts 1–6, M8 parts 1, 3 and 4, M7, M6, M5, still to check)
+
+**New in M10 part 10:** three small leftovers. **1. The holes of a nearly finished puzzle.** On your photo of *The Kiss* with many pieces out (IMG_9244), 161 holes can be seen. The app found only about 90 of them, because your table is greyer or brighter in some holes than beside the puzzle. Now it finds **152 of the 161**, 4 more that are half covered, and none that isn't a hole. This matters more than I had thought: a hole that the app misses counts as filled, no leftover piece is offered for it, and after a second photo the app could even mark a leftover piece as "in the puzzle". On your other photos of the puzzle nothing changed: the same 21 holes, and none on the finished one.
+
+**2. A coin is no piece any more,** also when you didn't choose a coin in the app. (One that is on your list from before stays there until you tap it and choose **Not a piece**.) **3. Bare table is no piece any more:** now and then a bright patch of table between your pieces got an outline. Nearly all of these are gone, and none of your pieces was lost, also not on photos that I made blurred.
+
+**Good to know:** when you tap **Photograph the puzzle so far**, up to a quarter of the pieces may be missing now (before: a tenth). In a photo from **Scan pieces** it is still a tenth: with more missing, the loose pieces beside the puzzle go on your list, as before. And if part of your picture has almost the colour of your table (a plain sky), the app now says for how many spots it **can't tell** if a piece is missing there, instead of "every spot has a piece".
 
 **New in M10 part 9:** the app now finds pieces **in a heap, in a box lid or a tray, and pieces that touch each other**, each with its own outline. Until now a heap was one big thing for the app, and pieces in a lid were mostly left out. Now it also looks at the **rim** that every piece has (the dark cut side and the light edge), and that shows wherever a piece lies: on others, against others, on brown cardboard. On your 5 older photos with heaps, lids and trays (366 pieces, counted by hand): outlined one by one **170 → 277**, missed **141 → 58**. Your 11 skyline photos: **1,307 → 1,311 of 1,316**.
 
@@ -73,6 +79,17 @@ These steps are for version **{version}** (Settings shows the version).
 ## Get ready
 1. If a banner says a new version is ready, tap **Reload** first, then open this 🧪 Test tab again.
 2. Lay your leftover pieces on the table, then open *The Kiss* → **Scan pieces** → take an **overview photo** (the live view compares the camera with your newest scan photo, so the pieces must still lie where they were photographed). The pieces under **Pieces** should show their spots among your holes, as in M4.
+
+## M10 part 10: missed holes, a coin, bare table
+**Tap "Whole table" above the big button before every photo here:** after the first photo the app changes to Close-ups by itself.
+1. Take a puzzle with nothing scanned yet (or make a new one). Spread **20 skyline pieces** on your cream table, a little apart, and lay a **coin** between them. Don't choose a coin in the app.
+2. Tap the **camera button**, then **Whole table**, and take one photo from straight above. Does the card say **20 pieces**?
+3. Tap **See photo**. Is there no outline on the coin, and none on bare table?
+4. Now *The Kiss*, if it isn't finished yet: take all loose pieces **off the puzzle**, and count its holes (about is fine). Open *The Kiss*, then the **Picture** tab, and tap **Photograph the puzzle so far**. Take one photo of the whole puzzle from straight above.
+5. Read the card. Does it say **"Finished puzzle: 28 × 36"**, and is its number of gaps about the number of your holes?
+6. Tap **See photo** and zoom in. Is there a red square on **nearly every hole**, and none on a piece?
+7. If you have no puzzle with holes at hand, take 5 pieces out of a finished one, two of them side by side, and do steps 4 to 6 with it.
+8. Send me a screenshot of any hole without a red square, of any red square on a piece, and of any outline on a coin or on bare table.
 
 ## M10 part 9: heaps, lids and touching pieces
 **Tap "Whole table" above the big button before every photo here:** after the first photo the app changes to Close-ups by itself.

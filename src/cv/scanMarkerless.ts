@@ -17,6 +17,7 @@
  *  5. Outlines and centres are mapped into the catalog frame; area, size and angle recomputed there.
  */
 import { readShape, READ_OK } from './shapeRead';
+import { NOT_PIECE, shareOn } from './notPieces';
 import { insideShare, localPieceArea, refineClumps, withDoubt, type Refined } from './splitClumps';
 import type { Cv } from './loadCv';
 import type { PixelBuffer } from './frameAnalyser';
@@ -465,7 +466,9 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
     const refined = refineClumps(rgba, pieces, { regions: r.regions, pieceAreaMm2 });
     finish = (instead) => {
       const t6 = performance.now();
-      const all = refined.finish(instead);
+      // Cut out of a group, a coin is no piece either (notPieces.ts).
+      const isCoin = (p: FoundPiece) => !p.flags.clump && (r.coins ?? []).some((c) => shareOn(p.outlineImg, c) >= NOT_PIECE.mostly);
+      const all = refined.finish(instead).filter((p) => !isCoin(p));
       timings.refine! += performance.now() - t6;
       return all;
     };

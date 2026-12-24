@@ -39,6 +39,8 @@ export interface FreeScanOptions {
    * detection there (M8 part 3); scaled to this photo's size.
    */
   scaleHint?: { pxPerMm: number; maxSide: number } | null;
+  /** Taken to see how far the puzzle is ("Photograph the puzzle so far"), not to scan loose pieces: more of its pieces may be missing. */
+  ofPuzzle?: boolean;
 }
 
 /** A piece straightened for box placement: RGBA PATCH_SIZE², and which sides read as flat (patch top, right, bottom, left). */
@@ -88,6 +90,8 @@ export interface FinishedCheck {
   gaps: Array<[number, number]>;
   /** Each gap's sides as read from the hole's outline (AssembledGrid.gapSides). */
   gapSides: string[];
+  /** Spots that look like the table and like the piece beside them (a plain sky): the app can't tell if a piece is missing there. */
+  unsure?: number;
   gapsPreview: Array<[number, number]>;
   /** The puzzle's 4 corners in preview px. */
   cornersPreview: Array<[number, number]>;

@@ -45,6 +45,7 @@ import { readShape, READ_OK } from './shapeRead';
 import { checkMaps, emptySpots, judgeOne, judgeOutlines, label, shrunk, tableColour, type CheckMaps, type Outlined } from './outlineCheck';
 import { learnColours, REDRAW, redrawOutline, type DrawMaps } from './redrawOutline';
 import { hullArea, RIMS, rimPieces, type RimPiece } from './rimPieces';
+import { acrossEdge, bareTable, coinsAt, isOnCoin, isRound, lineDepth, quantile, type Disc } from './notPieces';
 import {
   closedAreas,
   markBuilt,
@@ -165,6 +166,7 @@ export interface FindResult {
   check?: OutlineCheck;
   /** The same: see SecondLook. */
   rough?: boolean;
+  coins?: Disc[];
 }
 
 /** What the second look's maps tell once the scan has settled (outlineCheck.ts). Lengths and outlines in photo px. */
@@ -185,6 +187,8 @@ export interface SecondLook {
   check?: OutlineCheck;
   /** The table isn't smooth: all pieces were looked for by their rims, and outlined better than before. */
   rough?: boolean;
+  /** The coins that were found at outlines (photo px): what is cut out of touching pieces later can still be one. */
+  coins?: Disc[];
 }
 
 export interface FindOptions {
@@ -761,8 +765,12 @@ function run(cv: Cv, sc: CvScope, rgba: PixelBuffer, opts: FindOptions): FindRes
     ? (withCheck: boolean): SecondLook =>
         cvGuard(cv, () => {
           const table = field.noise <= SEG.grainyNoise ? tableByEdges(cv, img, cls, bright, cardIgnore, onTable, sppm, prior * sppm * sppm) : null;
-          if (table) return secondLook(cv, ctx, table, pieces, regions, expAt, withCheck);
-          return SEG.rims ? { ...rimLook(cv, ctx, pieces, regions, expAt, true), rough: true } : { pieces, regions };
+          const look: SecondLook = table
+            ? secondLook(cv, ctx, table, pieces, regions, expAt, withCheck)
+            : SEG.rims
+              ? { ...rimLook(cv, ctx, pieces, regions, expAt, true), rough: true }
+              : { pieces, regions };
+          return { ...look, ...onlyPieces(cv, ctx, look.pieces) };
         })
     : null;
   if (again && !opts.secondLater) {
@@ -3240,51 +3248,43 @@ function withoutPrint(
   });
 }
 
+/** Without the outlines that are no pieces (notPieces.ts): a coin, what has one in it and only table besides, and patches of bare table. */
+function onlyPieces(cv: Cv, { img, factor: f, sppm, prior }: BlobCtx, pieces: FoundPiece[]): Pick<SecondLook, 'pieces' | 'coins'> {
+  const outlines = pieces.map((p) => shrinkOutline(p.outlineImg, f));
+  const inside = new Uint8Array(img.width * img.height);
+  fillPolygons(inside, img.width, img.height, outlines);
+  const coins = coinsAt(
+    cv,
+    img,
+    pieces.map((p, i) => ({ o: outlines[i]!, flags: p.flags })),
+    sppm,
+  );
+  const table = bareTable(img, outlines, inside);
+  const gone = (p: FoundPiece, i: number) =>
+    table[i] || isRound(p.outlineImg) || coins.some((c) => isOnCoin(img, outlines[i]!, inside, c, sppm, prior * sppm * sppm));
+  return {
+    pieces: pieces.filter((p, i) => p.flags.cut || !gone(p, i)),
+    coins: coins.map((c) => ({ x: (c.x + 0.5) * f - 0.5, y: (c.y + 0.5) * f - 0.5, r: c.r * f })),
+  };
+}
+
 /** Whether an outline on a box that reads as a piece is printed on it (SEG.printLetters …). `mask`: all outlines. */
 function printOn({ width: w, height: h, rgb }: SmallRgb, o: Vec2[], mask: Uint8Array): 'yes' | 'flat' | 'perhaps' | 'no' {
   const b = polygonBox(o, w, h);
   if (!b) return 'yes';
-  const light = (x: number, y: number) => {
-    const q = (y * w + x) * 3;
-    return (rgb[q]! + 2 * rgb[q + 1]! + rgb[q + 2]!) / 4;
-  };
-  /** The brightness between the pixels. */
-  const at = (px: number, py: number) => {
-    const x = Math.max(0, Math.min(w - 1.001, px));
-    const y = Math.max(0, Math.min(h - 1.001, py));
-    const u = Math.floor(x);
-    const v = Math.floor(y);
-    const top = light(u, v) * (u + 1 - x) + light(u + 1, v) * (x - u);
-    return top * (v + 1 - y) + (light(u, v + 1) * (u + 1 - x) + light(u + 1, v + 1) * (x - u)) * (y - v);
-  };
-  // Along the outline, a point every pixel.
-  const pts = o.flatMap(([x, y], i): Vec2[] => {
-    const [u, v] = o[(i + 1) % o.length]!;
-    const k = Math.max(1, Math.round(Math.hypot(u - x, v - y)));
-    return Array.from({ length: k }, (_, t) => [x + ((u - x) * t) / k, y + ((v - y) * t) / k]);
-  });
-  const n = pts.length;
-  const turn = pts.reduce((sum, [x, y], i) => sum + x * pts[(i + 1) % n]![1] - pts[(i + 1) % n]![0] * y, 0) > 0 ? 1 : -1;
   const depth: number[] = [];
   const around: number[][] = [[], [], []];
   const inside = b.m.slice();
-  pts.forEach(([x, y], i) => {
-    // The way out, and the brightness on a line across the edge.
-    const [ax, ay] = pts[(i - 3 + n) % n]!;
-    const [bx, by] = pts[(i + 3) % n]!;
-    const l = turn * (Math.hypot(bx - ax, by - ay) || 1);
-    const nx = (by - ay) / l;
-    const ny = (ax - bx) / l;
-    const line = Array.from({ length: 11 }, (_, k) => at(x + (k - 5) * nx, y + (k - 5) * ny));
-    depth.push(1 - Math.min(...line) / Math.max(1, Math.min(line[0]! + line[1]!, line[9]! + line[10]!) / 2));
+  for (const across of acrossEdge({ width: w, height: h, rgb }, o)) {
+    const { x, y, nx, ny } = across;
+    depth.push(lineDepth(across));
     const xo = Math.round(x + 6 * nx);
     const yo = Math.round(y + 6 * ny);
     if (xo >= 0 && yo >= 0 && xo < w && yo < h && !mask[yo * w + xo]) for (let c = 0; c < 3; c++) around[c]!.push(rgb[(yo * w + xo) * 3 + c]!);
     // Its inside without the edge.
     for (let v = Math.max(0, Math.round(y) - 3 - b.y0); v <= Math.min(b.bh - 1, Math.round(y) + 3 - b.y0); v++)
       for (let u = Math.max(0, Math.round(x) - 3 - b.x0); u <= Math.min(b.bw - 1, Math.round(x) + 3 - b.x0); u++) inside[v * b.bw + u] = 0;
-  });
-  const quantile = (v: number[], q: number) => v.sort((p, r) => p - r)[Math.floor(q * v.length)] ?? 0;
+  }
   const box = around.map((v) => quantile(v, 0.5));
   const own: number[][] = [[], [], []];
   let like = 0;

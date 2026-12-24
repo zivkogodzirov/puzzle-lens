@@ -8,10 +8,11 @@
  * the seams are read at the grid's own count when they fit it clearly better (assembledGrid.ts,
  * gridCountFits). A different grid and a photo that cuts the puzzle off are still refused.
  *
- * Its 88 open spots are all real holes, but about 40 more are not found: loose pieces lie on its
- * picture and in its holes. So they are not saved as the puzzle's empty spots (review 2026-11-11:
- * saved, the progress said 920 in, about 880 really, and the leftover pieces were matched only to
- * them); IMG_9280 and IMG_9281, with no piece on them, save theirs (spotsComplete).
+ * 197 of its pieces are out: 161 holes can be seen on the photo, 36 lie under loose pieces. 157 are found
+ * (M10 part 10; 88 before, when a darker or brighter light on the table hid them). As those under the loose
+ * pieces can't be, they are not saved as the puzzle's empty spots (review 2026-11-11: the leftover pieces
+ * would be matched only to them, and every other spot would count as filled); IMG_9280 and IMG_9281, with no
+ * piece on them, save theirs (spotsComplete).
  */
 import 'fake-indexeddb/auto';
 import { existsSync } from 'node:fs';
@@ -32,41 +33,59 @@ const has = (n: string) => existsSync(`${REAL_DIR}${n}.jpeg`);
 const PROJECT = { pitchMm: 18.6, zoom: 1, kind: 'overview' as const, table: null, pieceCount: 1000, grid: { cols: 28, rows: 36 }, catalog: [] };
 
 /**
- * The 88 open spots the check finds (column, row; 0-based from the top left), each looked at on a
- * crop of the straightened photo with the grid drawn (2026-11-11): every one shows the table through
- * a missing piece. About 40 more holes are not found (mostly half covered by neighbours' knobs, or
- * with loose pieces lying in them, as in the lower left).
+ * Every missing piece (row: columns; 0-based from the top left), each looked at on a crop of the straightened photo with the grid drawn
+ * (2026-11-11 and 2026-12-24): the holes that show the table, all or much of them …
  */
-const CHECKED: Record<number, number[]> = {
+const OPEN: Record<number, number[]> = {
   1: [9, 10, 11, 16],
-  2: [4, 11],
+  2: [2, 4, 11],
   3: [4, 11],
-  4: [3, 10, 20, 21, 22],
-  5: [5, 7, 21, 22, 24, 25],
-  6: [3, 4, 5, 25],
-  7: [3, 4, 6, 21, 22, 23, 24, 25, 26],
-  8: [21, 22, 23, 24],
+  4: [3, 4, 10, 20, 21, 22, 25],
+  5: [4, 5, 7, 21, 22, 24, 25],
+  6: [3, 4, 25],
+  7: [3, 4, 5, 6, 21, 22, 23, 24, 25, 26],
+  8: [21, 22, 23, 24, 25],
+  11: [4, 25],
   12: [3, 4, 26],
   13: [4],
-  14: [4, 5, 22],
+  14: [3, 4, 5, 22],
   15: [3, 4, 5],
   16: [3, 4, 5],
-  18: [24, 25],
-  19: [24, 25, 26],
-  20: [22, 24, 25],
-  21: [24, 25, 26],
-  22: [24, 25, 26],
-  23: [24, 25],
+  17: [3, 5, 24],
+  18: [3, 5, 24, 25, 26],
+  19: [3, 5, 24, 25, 26],
+  20: [3, 22, 24, 25, 26],
+  21: [3, 22, 24, 25, 26],
+  22: [3, 22, 24, 25, 26],
+  23: [2, 3, 5, 21, 23, 24, 25, 26],
+  24: [3, 5, 6, 21],
+  25: [3, 20],
   26: [25, 26],
-  28: [24],
-  29: [23, 24],
-  30: [22, 23, 24, 25, 26],
-  31: [22, 23, 24, 25, 26],
-  32: [23, 24, 25, 26],
-  33: [24, 25, 26],
-  34: [25],
+  27: [2, 3, 26],
+  28: [1, 2, 3, 4, 5, 6, 24],
+  29: [1, 2, 3, 4, 5, 6, 23, 24, 25],
+  30: [2, 4, 22, 23, 24, 25, 26],
+  31: [4, 22, 23, 24, 25, 26],
+  32: [1, 2, 4, 5, 6, 23, 24, 25, 26],
+  33: [2, 4, 5, 6, 7, 8, 24, 25, 26],
+  34: [2, 3, 4, 5, 6, 7, 8, 11, 25, 26],
 };
-const holes = new Set(Object.entries(CHECKED).flatMap(([r, cs]) => cs.map((c) => `${c},${r}`)));
+/** … and those that lie under loose pieces. */
+const COVERED: Record<number, number[]> = {
+  1: [5, 6, 7],
+  2: [5, 6, 7, 8, 9, 10],
+  3: [5, 6, 7, 8, 9, 10],
+  4: [5, 6, 7, 8, 9, 23],
+  5: [6, 8, 9, 23],
+  6: [5, 6, 21, 22, 23, 24],
+  30: [3],
+  31: [2, 3],
+  32: [3],
+  33: [3],
+};
+const cells = (rows: Record<number, number[]>) => new Set(Object.entries(rows).flatMap(([r, cs]) => cs.map((c) => `${c},${r}`)));
+const open = cells(OPEN);
+const holes = new Set([...open, ...cells(COVERED)]);
 
 async function photo(cv: Cv, name: string): Promise<PixelBuffer> {
   const img = await decodeRgba(`${REAL_DIR}${name}.jpeg`);
@@ -90,7 +109,7 @@ afterAll(() => {
 });
 
 describe.skipIf(!has('IMG_9244'))('the nearly finished puzzle (IMG_9244)', () => {
-  it('is read at its grid, 28 × 36, with 88 open spots that are all real holes; a different grid and a cut-off photo are refused', async () => {
+  it('is read at its grid, 28 × 36, with nearly all of the 161 holes that can be seen, and no other; a different grid and a cut-off photo are refused', async () => {
     const cv = await getCv();
     const img = await photo(cv, 'IMG_9244');
     const { r, finished } = scanFreePixels(cv, img, PROJECT);
@@ -102,7 +121,7 @@ describe.skipIf(!has('IMG_9244'))('the nearly finished puzzle (IMG_9244)', () =>
     expect(scan.gridMatches({ cols: 28, rows: 36 }, f)).toBe(true);
     const wrong = f.gaps.filter(([c, row]) => !holes.has(`${c},${row}`));
     expect(wrong, 'open spots not on a hole checked by eye').toEqual([]);
-    expect(f.gaps.length).toBeGreaterThanOrEqual(80);
+    expect(f.gaps.filter(([c, row]) => open.has(`${c},${row}`)).length, `of ${open.size} holes to be seen`).toBeGreaterThanOrEqual(150);
 
     // Another puzzle's grid one column more: not read at it (the comb of 29 fits worse), so the
     // count doesn't match and nothing would be saved.
@@ -154,7 +173,7 @@ describe.skipIf(!has('IMG_9244'))('the nearly finished puzzle (IMG_9244)', () =>
     expect(saved.openSpots).toMatchObject({ cols: 28, rows: 36, gaps: f.gaps, gapSides: f.gapSides });
     expect(await getBlob(saved.openSpots!.thumbBlobId)).toBeDefined();
     expect(scan.finishedLines({ ...fin, onPuzzle: 0 }, saved)).toContain(
-      'Saved these 88 empty spots: add the box picture and your leftover pieces will be matched only to them.',
+      `Saved these ${f.gaps.length} empty spots: add the box picture and your leftover pieces will be matched only to them.`,
     );
 
     // Turned onto the box picture (the owner's, from a screenshot of the app) as placement does it:
@@ -173,7 +192,7 @@ describe.skipIf(!has('IMG_9244'))('the nearly finished puzzle (IMG_9244)', () =>
       expect(o.fit, `fit ${o.fit.toFixed(2)} vs ${o.runnerUp.toFixed(2)}`).toBeGreaterThan(o.runnerUp + 0.2);
       // The progress page: every spot but the open ones is in.
       const p = puzzleProgress({ grid: { cols: 28, rows: 36 }, pieces: [], shown: new Map(), open: o.cells, taken: new Set() });
-      expect([p.cells, p.done, p.toFind]).toEqual([1008, 1008 - 88, 88]);
+      expect([p.cells, p.done, p.toFind]).toEqual([1008, 1008 - f.gaps.length, f.gaps.length]);
     }
   }, 600_000);
 });

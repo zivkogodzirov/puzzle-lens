@@ -754,8 +754,8 @@ function gathered(c: Patches, list: Candidate[], usable: Uint8Array, areaAt: Rim
   return out;
 }
 
-/** Area of the convex hull of an outline (flat x, y). */
-export function hullArea(o: number[]): number {
+/** The convex hull of an outline (flat x, y). */
+export function convexHull(o: number[]): Array<[number, number]> {
   const p: Array<[number, number]> = [];
   for (let i = 0; i < o.length; i += 2) p.push([o[i]!, o[i + 1]!]);
   p.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -771,7 +771,12 @@ export function hullArea(o: number[]): number {
     }
     return h.slice(0, -1);
   };
-  const h = [...half(p), ...half(p.reverse())];
+  return [...half(p), ...half(p.reverse())];
+}
+
+/** Area of the convex hull of an outline (flat x, y). */
+export function hullArea(o: number[]): number {
+  const h = convexHull(o);
   let a = 0;
   for (let i = 0; i < h.length; i++) {
     const [u, v] = [h[i]!, h[(i + 1) % h.length]!];

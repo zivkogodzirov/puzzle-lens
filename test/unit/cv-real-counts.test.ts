@@ -93,6 +93,7 @@ const labels: LabelFile[] = readdirSync(LABEL_DIR)
  * right now. Two false ones more on IMG_9224, one on 9244 and one on 9246: built pieces at the puzzle's edge, a corner of the printed lid, the
  * lid between pieces. One by one is 1 lower on IMG_9375: that piece still has its wrong outline with a "?", but now with a bite where the
  * label's point is.
+ * M10 part 10 (2026-12-24), a coin and bare table are no pieces (notPieces.ts): the coins on IMG_9274 and 9383 are gone, nothing else changed.
  */
 const FLOOR: Record<string, { single: number; found: number; falseMax: number; twiceMax?: number; besideMax?: number; caught?: number; askedMax?: number }> = {
   // Twice: a heap of pale pieces lying on each other (3 before part 4, 2 before part 9).
@@ -103,7 +104,7 @@ const FLOOR: Record<string, { single: number; found: number; falseMax: number; t
   IMG_9246: { single: 79, found: 81, falseMax: 2, caught: 2, askedMax: 2 },
   IMG_9263: { single: 26, found: 26, falseMax: 0 },
   IMG_9264: { single: 26, found: 26, falseMax: 0 },
-  IMG_9274: { single: 21, found: 21, falseMax: 0, besideMax: 1, caught: 1 },
+  IMG_9274: { single: 21, found: 21, falseMax: 0, caught: 1 },
   IMG_9276: { single: 21, found: 21, falseMax: 0, caught: 1 },
   IMG_9280: { single: 8, found: 8, falseMax: 10, caught: 11 },
   IMG_9281: { single: 18, found: 18, falseMax: 0 },
@@ -125,7 +126,7 @@ const FLOOR: Record<string, { single: number; found: number; falseMax: number; t
   IMG_9380: { single: 120, found: 120, falseMax: 0, caught: 1 },
   IMG_9381: { single: 117, found: 117, falseMax: 0, caught: 3 },
   IMG_9382: { single: 119, found: 119, falseMax: 0, caught: 3 },
-  IMG_9383: { single: 119, found: 119, falseMax: 0, besideMax: 1, caught: 3 },
+  IMG_9383: { single: 119, found: 119, falseMax: 0, caught: 3 },
   IMG_9384: { single: 119, found: 119, falseMax: 0, caught: 2 },
 };
 

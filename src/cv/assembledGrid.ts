@@ -46,6 +46,10 @@ export interface AssembledGrid {
    * into the hole), 'f' the puzzle's edge, 'o' another gap (unknown), '?' not readable.
    */
   gapSides: string[];
+  /** How many of the gaps have the colour of the table beside the puzzle (the others lie in a darker or brighter light). */
+  sameLight: number;
+  /** Cells in the table's colour that look just like the piece beside them, with a seam between: a plain sky, or a hole in it. No gaps. */
+  unsure: number;
 }
 
 /** Below this seam strength the count is not trusted. */
@@ -476,7 +480,7 @@ export function readAssembledGrid(
   const rows = turnedNow ? nX : nY;
 
   // Gaps: the table's colour from a ring just outside the puzzle.
-  const tableLab = ringLab(rgba, corners);
+  const table = ringLab(rgba, corners);
   const gaps: Array<[number, number]> = [];
   const gapsPx: Array<[number, number]> = [];
   const gapRect: Array<[number, number]> = [];
@@ -489,53 +493,228 @@ export function readAssembledGrid(
     ],
     corners as Vec2[],
   );
-  if (tableLab) {
-    const cw = W / nX;
-    const ch = H / nY;
-    for (let j = 0; j < nY; j++)
-      for (let i = 0; i < nX; i++) {
-        // Most of the cell's middle is plain table (neighbours' knobs reach into a missing piece's
-        // cell, so not all of it: owner's IMG_9280).
-        let n = 0;
-        let m = 0;
-        let r = 0;
-        let gg = 0;
-        let b = 0;
-        let s1 = 0;
-        let s2 = 0;
-        for (let y = Math.round((j + 0.25) * ch); y < (j + 0.75) * ch; y += 2)
-          for (let x = Math.round((i + 0.25) * cw); x < (i + 0.75) * cw; x += 2) {
-            const k = (y * W + x) * 4;
-            n++;
-            if (deltaE(rgbToLab(data[k]!, data[k + 1]!, data[k + 2]!), tableLab) >= GAP_PIXEL_DELTA_E) continue;
-            m++;
-            r += data[k]!;
-            gg += data[k + 1]!;
-            b += data[k + 2]!;
-            const l = g[y * W + x]!;
-            s1 += l;
-            s2 += l * l;
-          }
-        if (!n || m < GAP_SHARE * n) continue;
-        const lab = rgbToLab(r / m, gg / m, b / m);
-        const sd = Math.sqrt(Math.max(0, s2 / m - (s1 / m) ** 2));
-        if (deltaE(lab, tableLab) / GAP_DELTA_E + sd / GAP_SD < 1) {
-          // In the reported orientation (turned: the straightened picture's x runs down the puzzle).
-          // Turned: the puzzle's columns run down the straightened picture and its rows right to left.
-          gaps.push(turnedNow ? [j, nX - 1 - i] : [i, j]);
-          gapRect.push([i, j]);
-          if (toPhoto) gapsPx.push(applyH(toPhoto, [(i + 0.5) / nX, (j + 0.5) / nY]));
-        }
-      }
-  }
+  /** The table's colour in each gap. */
+  const { empty: labs, ...counts } = table ? emptyCells(data, g, W, H, nX, nY, table) : { empty: new Map<number, Lab>(), sameLight: 0, unsure: 0 };
+  for (let j = 0; j < nY; j++)
+    for (let i = 0; i < nX; i++) {
+      if (!labs.has(j * nX + i)) continue;
+      // In the reported orientation (turned: the straightened picture's x runs down the puzzle).
+      // Turned: the puzzle's columns run down the straightened picture and its rows right to left.
+      gaps.push(turnedNow ? [j, nX - 1 - i] : [i, j]);
+      gapRect.push([i, j]);
+      if (toPhoto) gapsPx.push(applyH(toPhoto, [(i + 0.5) / nX, (j + 0.5) / nY]));
+    }
   let gapSides: string[] = [];
-  if (tableLab && gapRect.length) {
-    const sidesRect = holeSides(data, W, H, nX, nY, gapRect, tableLab);
+  if (gapRect.length) {
+    const sidesRect = holeSides(data, W, H, nX, nY, labs);
     // Turned: the reported top is the straightened picture's right side, and so on round.
     gapSides = sidesRect.map((sd) => (turnedNow ? [1, 2, 3, 0].map((k) => sd[k]).join('') : sd));
   }
-  return { cornersPx, aspect: rect.aspect, colsExact, rowsExact, cols, rows, seamStrength: Math.min(cx.strength, cy.strength), gaps, gapsPx, gapSides };
+  return {
+    cornersPx,
+    aspect: rect.aspect,
+    colsExact,
+    rowsExact,
+    cols,
+    rows,
+    seamStrength: Math.min(cx.strength, cy.strength),
+    gaps,
+    gapsPx,
+    gapSides,
+    ...counts,
+  };
 }
+
+type Lab = [number, number, number];
+
+interface EmptyCells {
+  /** By number: the table's colour in each. */
+  empty: Map<number, Lab>;
+  sameLight: number;
+  unsure: number;
+}
+
+/**
+ * The empty cells of the straightened puzzle (`data`, W × H, its brightness `g`; nX × nY cells):
+ * 1. most of the cell's middle is the colour of the table round the puzzle, and plain. When a cell beside it looks the same, though, there
+ *    must be no seam between them: with one, it is a piece of a plain sky, or a hole in it (`unsure`);
+ * 2. or two cells side by side are plain, in a lighter or darker shade of the table (HOLE), and have no seam between them: the light on a
+ *    table differs by up to 20 levels of L from one end of a puzzle to the other. One such cell alone can be a piece (15 of 1,313 loose
+ *    pieces of the owner's skyline puzzle are as plain and as near the table's tint): it is empty when it has the colour of a hole near it, or
+ *    the one that the table round the puzzle has at that place, and nothing beside it looks like it;
+ * 3. or the table runs on into it from an empty cell beside it, with no seam between them.
+ */
+function emptyCells(
+  data: Uint8ClampedArray,
+  g: Float32Array,
+  W: number,
+  H: number,
+  nX: number,
+  nY: number,
+  { lab: tableLab, bright, through }: Ring,
+): EmptyCells {
+  const cw = W / nX;
+  const ch = H / nY;
+  const looks: CellLook[] = [];
+  const clear = new Map<number, Lab>();
+  const median = (v: number[]) => v.sort((a, b) => a - b)[v.length >> 1] ?? 0;
+  for (let j = 0; j < nY; j++)
+    for (let i = 0; i < nX; i++) {
+      const labs: Lab[] = [];
+      const lums: number[] = [];
+      for (let y = Math.round((j + 0.25) * ch); y < (j + 0.75) * ch; y += 2)
+        for (let x = Math.round((i + 0.25) * cw); x < (i + 0.75) * cw; x += 2) {
+          const k = (y * W + x) * 4;
+          labs.push(rgbToLab(data[k]!, data[k + 1]!, data[k + 2]!));
+          lums.push(g[y * W + x]!);
+        }
+      // 1. Neighbours' knobs reach into a missing piece's cell, so not all of it is table (owner's IMG_9280).
+      const near = lookOf(labs, lums, tableLab, GAP_PIXEL_DELTA_E);
+      if (near.share >= GAP_SHARE && deltaE(near.lab, tableLab) / GAP_DELTA_E + near.sd / GAP_SD < 1) clear.set(j * nX + i, near.lab);
+      looks.push(lookOf(labs, lums, [0, 1, 2].map((c) => median(labs.map((v) => v[c]!))) as Lab, HOLE.like));
+    }
+  // The table as it looks in those holes; round the puzzle it can be darker.
+  const [L0, a0, b0] = clear.size >= HOLE.enough ? ([0, 1, 2].map((c) => median([...clear.values()].map((v) => v[c]!))) as Lab) : tableLab;
+  const top = Math.min(L0 + HOLE.shine, Math.max(L0, bright)) + HOLE.brighter;
+  const tint = ({ lab: [, a, b] }: CellLook) => Math.hypot(a - a0, b - b0);
+  /** Whether a cell's middle can be table, by its colour. */
+  const like = (c: CellLook, more: 0 | 1) => tint(c) <= HOLE.tint + more && c.lab[0] >= L0 - HOLE.darker - 5 * more && c.lab[0] <= top + 5 * more;
+  // Lines from middle to middle, a little apart, each place on them the mean over a short bar across the way: a seam is a thin dark line
+  // across all of them.
+  const bar = Math.max(1, Math.round(HOLE.bar * Math.min(cw, ch)));
+  const clampX = (x: number) => Math.max(0, Math.min(W - 1, x));
+  const clampY = (y: number) => Math.max(0, Math.min(H - 1, y));
+  const runsOn = (i: number, j: number, di: number, dj: number): boolean => {
+    const len = di ? cw : ch;
+    const back = Math.max(2, Math.round(HOLE.within * len));
+    let clean = 0;
+    for (let o = -0.3; o < 0.301; o += 0.06) {
+      const x0 = (i + 0.5 + (dj ? o : 0)) * cw;
+      const y0 = (j + 0.5 + (di ? o : 0)) * ch;
+      const v: number[] = [];
+      let step = 0;
+      for (let t = 0; t <= len && step <= HOLE.step; t++) {
+        const x = Math.round(x0 + di * t);
+        const y = Math.round(y0 + dj * t);
+        let sum = 0;
+        for (let k = -bar; k <= bar; k++) sum += g[clampY(y + (di ? k : 0)) * W + clampX(x + (dj ? k : 0))]!;
+        v.push(sum / (2 * bar + 1));
+        if (t >= back) step = Math.max(step, Math.abs(v[t]! - v[t - back]!));
+      }
+      if (step <= HOLE.even) return true;
+      if (step <= HOLE.step && ++clean >= HOLE.lines) return true;
+    }
+    return false;
+  };
+  /** The cells beside a cell. */
+  const beside = (n: number): number[] => {
+    const [i, j] = [n % nX, Math.floor(n / nX)];
+    return [i > 0 ? n - 1 : -1, i < nX - 1 ? n + 1 : -1, n - nX, j < nY - 1 ? n + nX : -1].filter((m) => m >= 0);
+  };
+  const seams = new Map<number, boolean>();
+  /** Whether the table runs on from a cell to one beside it. */
+  const open = (n: number, m: number): boolean => {
+    const [a, b] = [Math.min(n, m), Math.max(n, m)];
+    const key = 2 * a + (b - a === 1 ? 0 : 1);
+    let is = seams.get(key);
+    if (is === undefined) seams.set(key, (is = runsOn(a % nX, Math.floor(a / nX), b - a === 1 ? 1 : 0, b - a === 1 ? 0 : 1)));
+    return is;
+  };
+  const off = (n: number, m: number) => deltaE(looks[n]!.lab, looks[m]!.lab);
+  // 1.
+  const empty = new Map<number, Lab>();
+  const unsure = new Set<number>();
+  for (const n of clear.keys()) {
+    const same = beside(n).filter((m) => clear.has(m) || off(n, m) < HOLE.same);
+    if (!same.length || same.some((m) => open(n, m))) empty.set(n, tableLab);
+    else unsure.add(n);
+  }
+  const sameLight = empty.size;
+  // 2.
+  const plain = looks.map((c, n) => empty.has(n) || (!unsure.has(n) && c.sd <= HOLE.sd && c.share >= HOLE.share && like(c, 0)));
+  const paired = looks.flatMap((_, n) => (plain[n] && !empty.has(n) && beside(n).some((m) => plain[m] && open(n, m)) ? [n] : []));
+  for (const n of paired) empty.set(n, looks[n]!.lab);
+  const far = (n: number, m: number) => Math.hypot((n % nX) - (m % nX), Math.floor(n / nX) - Math.floor(m / nX));
+  const alone = looks.flatMap((_, n) => {
+    if (!plain[n] || empty.has(n) || beside(n).some((m) => empty.has(m) || off(n, m) < HOLE.apart)) return [];
+    const near = [...empty.keys()].sort((a, b) => far(n, a) - far(n, b)).slice(0, HOLE.near);
+    const table = [...near.map((m) => looks[m]!.lab), ...through(((n % nX) + 0.5) / nX, (Math.floor(n / nX) + 0.5) / nY)];
+    return table.some((v) => deltaE(v, looks[n]!.lab) <= HOLE.asNear) ? [n] : [];
+  });
+  for (const n of alone) empty.set(n, looks[n]!.lab);
+  // 3.
+  const todo = [...empty.keys()];
+  for (let n = todo.pop(); n !== undefined; n = todo.pop())
+    for (const m of beside(n)) {
+      if (empty.has(m) || !like(looks[m]!, 1) || !open(n, m)) continue;
+      empty.set(m, looks[m]!.lab);
+      unsure.delete(m);
+      todo.push(m);
+    }
+  return { empty, sameLight, unsure: unsure.size };
+}
+
+/** The look of a cell's middle. */
+interface CellLook {
+  /** Mean colour of the pixels that are like `at`, their share, and how much their brightness varies (8-bit luma). */
+  lab: Lab;
+  share: number;
+  sd: number;
+}
+
+function lookOf(labs: Lab[], lums: number[], at: Lab, within: number): CellLook {
+  const lab: Lab = [0, 0, 0];
+  let n = 0;
+  let s1 = 0;
+  let s2 = 0;
+  labs.forEach((v, k) => {
+    if (deltaE(v, at) >= within) return;
+    n++;
+    for (let c = 0; c < 3; c++) lab[c]! += v[c]!;
+    s1 += lums[k]!;
+    s2 += lums[k]! ** 2;
+  });
+  if (!n) return { lab: at, share: 0, sd: Infinity };
+  return { lab: lab.map((v) => v / n) as Lab, share: n / labs.length, sd: Math.sqrt(Math.max(0, s2 / n - (s1 / n) ** 2)) };
+}
+
+/**
+ * Empty cells in another light than the table round the puzzle (emptyCells, 2 and 3). Measured on the owner's four photos of *The Kiss*
+ * (2026-12-24): 188 pairs of empty cells side by side and 7,191 of pieces.
+ */
+const HOLE = {
+  /** So many clear holes tell the table's colour better than what lies round the puzzle. */
+  enough: 3,
+  /** Plain: pixels like the cell's middle one (ΔE), their share at least, and how much their brightness varies at most (8-bit luma). */
+  like: 5,
+  share: 0.5,
+  sd: 4,
+  /**
+   * Off the table's tint (a, b) at most, darker than it (L) at most, and brighter at most than it gets round the puzzle, up to `shine` more
+   * than in the middle: a lamp's glare on the puzzle hides its seams.
+   */
+  tint: 6,
+  darker: 25,
+  brighter: 2.5,
+  shine: 15,
+  /**
+   * No seam: along at least this many of 11 lines the brightness (a mean over a bar of ± `bar` × a cell across the way) never changes by more
+   * than `step` levels `within` this share of a cell, or along one by no more than `even`. Between two holes it mostly changes by 1 to 3,
+   * between two pieces by 17 or more in 99 of 100 pairs (6 of the 7,191 have no more than 10, none has an even line), and by 19 or more in
+   * all 400 pairs of bright ones.
+   */
+  lines: 2,
+  step: 10,
+  even: 4,
+  within: 0.036,
+  bar: 0.08,
+  /** Two cells look the same: ΔE below this. A real hole is further from a piece that isn't in the table's own colour. */
+  same: 4,
+  /** One alone: this far from the colour of the cells beside it (ΔE), and this near that of one of the so many nearest holes, or of the table there. */
+  apart: 15,
+  near: 5,
+  asNear: 3.5,
+};
 
 /**
  * The missing pieces' sides, from the holes' outlines in the straightened puzzle (`data`, W × H,
@@ -551,21 +730,21 @@ function holeSides(
   H: number,
   nX: number,
   nY: number,
-  gaps: Array<[number, number]>,
-  tableLab: [number, number, number],
+  /** By cell number: the table's colour in each gap. */
+  gaps: Map<number, Lab>,
 ): string[] {
   const cw = W / nX;
   const ch = H / nY;
-  const isGap = new Set(gaps.map(([i, j]) => j * nX + i));
-  const table = (x: number, y: number): number | null => {
-    const X = Math.round(x);
-    const Y = Math.round(y);
-    if (X < 0 || Y < 0 || X >= W || Y >= H) return null;
-    const k = (Y * W + X) * 4;
-    return deltaE(rgbToLab(data[k]!, data[k + 1]!, data[k + 2]!), tableLab) < GAP_PIXEL_DELTA_E ? 1 : 0;
-  };
-  return gaps.map(([i, j]) =>
-    [0, 1, 2, 3]
+  const cells = [...gaps].sort((a, b) => a[0] - b[0]).map(([n, lab]) => ({ i: n % nX, j: Math.floor(n / nX), lab }));
+  return cells.map(({ i, j, lab }) => {
+    const table = (x: number, y: number): number | null => {
+      const X = Math.round(x);
+      const Y = Math.round(y);
+      if (X < 0 || Y < 0 || X >= W || Y >= H) return null;
+      const k = (Y * W + X) * 4;
+      return deltaE(rgbToLab(data[k]!, data[k + 1]!, data[k + 2]!), lab) < GAP_PIXEL_DELTA_E ? 1 : 0;
+    };
+    return [0, 1, 2, 3]
       .map((d) => {
         const [di, dj] = [
           [0, -1],
@@ -576,7 +755,7 @@ function holeSides(
         const ni = i + di!;
         const nj = j + dj!;
         if (ni < 0 || nj < 0 || ni >= nX || nj >= nY) return 'f';
-        if (isGap.has(nj * nX + ni)) return 'o';
+        if (gaps.has(nj * nX + ni)) return 'o';
         // Side middle, outward normal and the side's direction, in px; sizes across and along.
         const sN = d % 2 ? cw : ch;
         const sL = d % 2 ? ch : cw;
@@ -617,8 +796,8 @@ function holeSides(
         if (intrude > out + HOLE_SIDE_MARGIN) return 'b';
         return '?';
       })
-      .join(''),
-  );
+      .join('');
+  });
 }
 
 /** A hole side is read only when one kind's evidence (share of the box) beats the other's by this. */
@@ -636,13 +815,24 @@ const GAP_SD = 12;
 const GAP_PIXEL_DELTA_E = 15;
 const GAP_SHARE = 0.55;
 
-/** Median Lab of a ring 2–5 % of the puzzle's size outside its corners (the table around it). */
-function ringLab(rgba: PixelBuffer, c: Point[]): [number, number, number] | null {
+interface Ring {
+  /** The table's median colour. */
+  lab: Lab;
+  /** How bright it gets (L; 9 of 10 places are less bright). */
+  bright: number;
+  /**
+   * Its colour at a place of the puzzle (0–1 across and down), were there a hole: from what is left and right of it, and from what is above
+   * and below, where the photo shows both. The light can fall off either way.
+   */
+  through: (u: number, v: number) => Lab[];
+}
+
+/** The table round the puzzle, in a ring 2–5 % of its size outside its corners. */
+function ringLab(rgba: PixelBuffer, c: Point[]): Ring | null {
   const cx = (c[0]![0] + c[1]![0] + c[2]![0] + c[3]![0]) / 4;
   const cy = (c[0]![1] + c[1]![1] + c[2]![1] + c[3]![1]) / 4;
-  const rs: number[] = [];
-  const gs: number[] = [];
-  const bs: number[] = [];
+  type Seen = { rgb: [number, number, number]; e: number; t: number };
+  const seen: Seen[] = [];
   for (let e = 0; e < 4; e++) {
     const a = c[e]!;
     const b = c[(e + 1) % 4]!;
@@ -652,12 +842,28 @@ function ringLab(rgba: PixelBuffer, c: Point[]): [number, number, number] | null
         const y = Math.round(cy + (a[1] + t * (b[1] - a[1]) - cy) * f);
         if (x < 0 || y < 0 || x >= rgba.width || y >= rgba.height) continue;
         const k = y * rgba.stride + x * 4;
-        rs.push(rgba.data[k]!);
-        gs.push(rgba.data[k + 1]!);
-        bs.push(rgba.data[k + 2]!);
+        seen.push({ rgb: [rgba.data[k]!, rgba.data[k + 1]!, rgba.data[k + 2]!], e, t });
       }
   }
-  if (rs.length < 20) return null;
-  const med = (v: number[]) => v.sort((p, q) => p - q)[v.length >> 1]!;
-  return rgbToLab(med(rs), med(gs), med(bs));
+  if (seen.length < 20) return null;
+  const usual = (of: Seen[]): Lab => {
+    const med = (i: 0 | 1 | 2) => of.map((q) => q.rgb[i]).sort((p, q) => p - q)[of.length >> 1]!;
+    return rgbToLab(med(0), med(1), med(2));
+  };
+  const lab = usual(seen);
+  // Only what has the table's tint: not the floor, nor a thing lying there.
+  const light = seen.map((q) => rgbToLab(...q.rgb)).filter((q) => Math.hypot(q[1] - lab[1], q[2] - lab[2]) <= HOLE.tint);
+  const L = light.map((q) => q[0]).sort((p, q) => p - q);
+  return {
+    lab,
+    bright: L[Math.floor(0.9 * L.length)] ?? lab[0],
+    through: (u, v) => {
+      const [above, right, below, left] = [u, v, 1 - u, 1 - v].map((at, e) => {
+        const near = seen.filter((q) => q.e === e && Math.abs(q.t - Math.max(0.1, Math.min(0.9, at))) <= 0.05);
+        return near.length >= 5 ? usual(near) : null;
+      });
+      const mix = (a: Lab | null | undefined, z: Lab | null | undefined, t: number): Lab[] => (a && z ? [a.map((q, i) => q * (1 - t) + z[i]! * t) as Lab] : []);
+      return [...mix(left, right, u), ...mix(above, below, v)];
+    },
+  };
 }

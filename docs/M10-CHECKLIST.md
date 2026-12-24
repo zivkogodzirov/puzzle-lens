@@ -6,9 +6,30 @@ The steps for the newest part are also inside the app: tap the round **🧪** bu
 
 1. On Wi-Fi, open the app and leave it open for about 15 seconds. When the banner **"A new version of Puzzle Lens is ready"** shows, tap **Reload**.
 2. No banner? Close the app completely (swipe it up and away), open it again and wait again.
-3. Tap **🧪**: the page must start with **"M10, part 9"**. If it doesn't, send me a screenshot of **Settings** (the version is there).
+3. Tap **🧪**: the page must start with **"M10, part 10"**. If it doesn't, send me a screenshot of **Settings** (the version is there).
 
 (Parts 1 to 4 reached your iPhone together on 2026-12-22: until then one small file was missing on the website, my mistake.)
+
+## Part 10: missed holes, a coin, bare table
+
+**New:** three small leftovers from the parts before. The app finds nearly all holes of a nearly finished puzzle, and a coin or a patch of bare table no longer counts as a piece.
+
+**Why:** the app compared every hole with one colour, the table's colour beside the puzzle. But the light isn't the same everywhere: on your photo IMG_9244 the table is much greyer in the holes at the lower left and brighter in the shine. So only about 90 of the 161 holes you can see were found. A hole that the app misses counts as filled.
+
+**How:** a hole may now be darker or a little brighter than the table beside the puzzle, but then the table must run on into it from the next hole without a seam. A single hole must have the table's colour of just that place, and look like none of the pieces round it. Two places with a seam between them are never both holes: that keeps a plain sky in your table's colour from being taken for holes. Where a piece and a hole look the same, the app says that it can't tell. For a coin: no piece has a round outline. For bare table: every piece has a thin line round it, stronger than anything round a patch of table, and hardly any has exactly the table's colour.
+
+**Measured on your photos:** holes on IMG_9244 about 90 → 156, none wrong; the same 21 on IMG_9280 and IMG_9281, none on the finished puzzle. Outlines on a coin or on bare table, on 41 readings of the 11 skyline photos: 13 → 1. None of your pieces was lost, also on 15 photos that I blurred to test it.
+
+Tap **Whole table** above the big button before every photo here (after the first photo the app changes to Close-ups by itself).
+
+1. In a puzzle with nothing scanned yet, spread **20 skyline pieces** a little apart and lay a **coin** between them (don't choose a coin in the app). Take one photo from straight above. Does the card say 20 pieces?
+2. **See photo**: no outline on the coin, and none on bare table?
+3. *The Kiss*, if it isn't finished yet: take all loose pieces off the puzzle, then **Picture** tab → **Photograph the puzzle so far**, one photo from straight above. Is the number of gaps about right?
+4. **See photo**: a red square on nearly every hole, and none on a piece?
+5. No puzzle with holes at hand? Take 5 pieces out of a finished one, two of them side by side.
+6. Send a screenshot of any hole without a red square, of any red square on a piece, and of any outline on a coin or on bare table.
+
+**Still to do:** your skyline puzzle, when it is finished. On drawn pictures with a big pale sky the app doesn't recognise the whole puzzle yet (the version before didn't either).
 
 ## Part 9: heaps, box lids and touching pieces
 

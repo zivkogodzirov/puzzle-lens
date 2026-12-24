@@ -33,6 +33,8 @@ export interface FreePixelsOptions {
   grid?: { cols: number; rows: number } | null;
   /** The scale of an earlier photo (px per mm) and its larger side (px), scaled to this photo's size. */
   scaleHint?: { pxPerMm: number; maxSide: number } | null;
+  /** Taken to see how far the puzzle is, not to scan loose pieces. */
+  ofPuzzle?: boolean;
 }
 
 export interface FreePixelsResult {
@@ -51,8 +53,17 @@ export interface FreePixelsResult {
 export const FINISHED_MIN_SHARE = 0.2;
 /** …its seams count within this share of the box's pieces… */
 export const FINISHED_COUNT_TOL = 0.06;
-/** …and at most this share of its cells look empty. */
-export const FINISHED_MAX_GAPS = 0.1;
+/**
+ * …and at most this share of its cells look empty in a photo taken of the puzzle ("Photograph the puzzle so far"). (The owner's IMG_9244
+ * has 197 pieces missing, 0.2; their half-built puzzle, IMG_9224, reads 0.36, at a wrong count of rows.)
+ */
+export const FINISHED_MAX_GAPS = 0.25;
+/**
+ * In a photo taken to scan pieces, at most this share, counting only the gaps in the light of the table beside the puzzle: until M10 part
+ * 10 only those were seen. With more missing, the loose pieces beside the puzzle are what the photo is about: from a finished puzzle's
+ * photo they are not added.
+ */
+export const FINISHED_MAX_GAPS_SCAN = 0.1;
 /** Fewer clean single pieces (not cut, not touching others) than this: the photo can't be used. */
 export const MIN_CLEAN_PIECES = 5;
 /**
@@ -162,16 +173,17 @@ export function finishedPuzzle(
   cv: Cv,
   rgba: PixelBuffer,
   regions: FoundRegion[] | undefined,
-  opts: { pieceCount?: number; grid?: { cols: number; rows: number } | null },
+  opts: { pieceCount?: number; grid?: { cols: number; rows: number } | null; ofPuzzle?: boolean },
 ): AssembledGrid | null {
   if (!opts.pieceCount) return null;
   const big = (regions ?? []).filter((g) => g.kind === 'assembled').sort((a, b) => outlineArea(b.outlineImg) - outlineArea(a.outlineImg))[0];
   if (!big || outlineArea(big.outlineImg) < FINISHED_MIN_SHARE * rgba.width * rgba.height) return null;
   const q = puzzleQuad(cv, rgba, big.outlineImg);
   const g = q ? readAssembledGrid(cv, rgba, q, { pieceCount: opts.pieceCount, grid: opts.grid ?? null }) : null;
-  const cells = g ? g.cols * g.rows : 0;
-  if (g && g.seamStrength >= SEAM_OK && Math.abs(cells / opts.pieceCount - 1) <= FINISHED_COUNT_TOL && g.gaps.length <= FINISHED_MAX_GAPS * cells) return g;
-  return null;
+  if (!g || g.seamStrength < SEAM_OK) return null;
+  const cells = g.cols * g.rows;
+  if (Math.abs(cells / opts.pieceCount - 1) > FINISHED_COUNT_TOL || g.gaps.length > FINISHED_MAX_GAPS * cells) return null;
+  return opts.ofPuzzle || g.sameLight <= FINISHED_MAX_GAPS_SCAN * cells ? g : null;
 }
 
 /**
@@ -201,9 +213,9 @@ export function loosePiecesBeside(pieces: Array<Pick<FoundPiece, 'outlineImg' | 
  * not found only in part) at least LOOSE_MIN_AREA of a piece's top face whose centre lies at least
  * ON_PUZZLE_MIN_INSIDE of a cell inside the puzzle. The empty spots under and around them can't be
  * seen, so the gaps read from such a photo are not all of them (Scan's saveOpenSpots). Owner's photos
- * (2026-11-11): IMG_9244 14 (its 88 open spots miss about 40 holes, mostly where pieces lie on the
- * picture and in the holes), IMG_9280 0 (its false blobs on the print are 0.25–0.45 of a piece, within
- * 0.6 of a cell of the puzzle's edge), IMG_9281 and IMG_9272 none inside at all.
+ * (2026-11-11): IMG_9244 14 (36 of its 197 holes lie under loose pieces), IMG_9280 0 (its false
+ * blobs on the print are 0.25–0.45 of a piece, within 0.6 of a cell of the puzzle's edge), IMG_9281
+ * and IMG_9272 none inside at all.
  */
 export function piecesOnPuzzle(pieces: Array<Pick<FoundPiece, 'outlineImg' | 'flags'>>, grid: Pick<AssembledGrid, 'cornersPx' | 'cols' | 'rows'>): number {
   const quad = grid.cornersPx;

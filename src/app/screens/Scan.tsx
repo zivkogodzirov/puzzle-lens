@@ -416,6 +416,8 @@ export function ScanScreen() {
             findCoin: Boolean(coinType),
             pieceCount: project.pieceCount || undefined,
             grid: project.grid ? { cols: project.grid.cols, rows: project.grid.rows } : null,
+            // Opened by "Photograph the puzzle so far": up to a quarter of its pieces may be missing.
+            ofPuzzle: routeSub.value === 'picture',
             // The newest photo of this batch of the same kind at the same zoom: start detection at its
             // scale (M8 part 3). Not a close-up's for an overview or the other way round: they are taken
             // from different heights, and a wrong start can spoil the photo (review 2026-11-10).
@@ -466,7 +468,7 @@ export function ScanScreen() {
               // The puzzle finished since the last photo of it (M7 part 4): the pieces the app had for
               // its empty spots went in.
               // M10 fix: not from a photo with pieces lying on the puzzle (spots under them can't be seen).
-              if (!f.finished.gaps.length && project.openSpots && spotsComplete(f.finished)) {
+              if (puzzleComplete(f.finished) && project.openSpots && spotsComplete(f.finished)) {
                 const r = await markFromFinishedPhoto(project.id);
                 if (r.filled) {
                   logInfo('scan', `Finished puzzle photo: ${r.filled} spots filled since the last one; ${r.ids.length} pieces marked as in the puzzle`);
@@ -998,7 +1000,7 @@ export async function saveOpenSpots(project: Project, fin: FinishedCheck): Promi
       finishedAt: null,
     });
   }
-  if (!fin.gaps.length) {
+  if (puzzleComplete(fin)) {
     // Complete: no empty spots left (M7 part 4: the progress page counts every piece as in).
     const next = await updateProject(project.id, { openSpots: null, finishedAt: Date.now() });
     if (project.openSpots) await deleteBlob(id);
@@ -1011,15 +1013,20 @@ export async function saveOpenSpots(project: Project, fin: FinishedCheck): Promi
 /**
  * Pieces lying on the puzzle (FinishedCheck.onPuzzle) beyond which its gaps are not taken as all its
  * empty spots: the spots under and around them can't be seen. Saved as complete, they would count
- * every other spot as filled and match the leftover pieces only to them: the owner's IMG_9244 (14
- * pieces on it) saved 88 spots and missed about 40 holes (progress 920 in, about 880 really). IMG_9280
- * and IMG_9281 (no piece on them) save their 21 spots as before.
+ * every other spot as filled and match the leftover pieces only to them: on the owner's IMG_9244 (14
+ * pieces on it) 36 of the 197 holes lie under loose pieces. IMG_9280 and IMG_9281 (no piece on them)
+ * save their 21 spots as before.
  */
 export const OPEN_SPOTS_MAX_ON_PUZZLE = 2;
 
 /** The gaps read from this photo can stand for all the puzzle's empty spots (few pieces lying on it). */
 export function spotsComplete(fin: Pick<FinishedCheck, 'onPuzzle'>): boolean {
   return (fin.onPuzzle ?? 0) <= OPEN_SPOTS_MAX_ON_PUZZLE;
+}
+
+/** No empty spot, and none that could be one: a plain sky in the table's colour (FinishedCheck.unsure) can hide a missing piece. */
+export function puzzleComplete(fin: Pick<FinishedCheck, 'gaps' | 'unsure'>): boolean {
+  return !fin.gaps.length && !fin.unsure;
 }
 
 /** The finished-puzzle count is the puzzle's grid, either way round (true when no grid is set). */
@@ -1063,7 +1070,12 @@ export function finishedLines(fin: FinishedCheck, project: Pick<Project, 'grid' 
   if (loose === 1) lines.push('1 loose piece lies next to the puzzle. It was not added: to add it, take a photo of it away from the puzzle.');
   else if (loose > 1)
     lines.push(`About ${loose} loose pieces lie next to the puzzle. They were not added: to add them, take a photo of them away from the puzzle.`);
-  if (!gaps) lines.push('No gaps found: every spot has a piece.');
+  const unsure = fin.unsure ?? 0;
+  if (unsure)
+    lines.push(
+      `${unsure === 1 ? '1 spot has' : `${unsure} spots have`} almost the colour of your table, like a plain sky: the app can't tell if a piece is missing there. Please look yourself.`,
+    );
+  if (!gaps) lines.push(unsure ? 'No other gaps found.' : 'No gaps found: every spot has a piece.');
   else {
     const list = fin.gaps
       .slice(0, 6)
@@ -1095,7 +1107,11 @@ function finishedOutlines(fin: FinishedCheck): PhotoOutline[] {
 export function finishedResult(fin: FinishedCheck, project: Pick<Project, 'grid' | 'pieceCount' | 'box' | 'openSpots'>, extra: string[] = []): ScanResult {
   const [count, ...rest] = finishedLines(fin, project);
   const tone = (l: string): ResultTone =>
-    /^That matches|^Saved|^No gaps found|^All \d+ empty/.test(l) ? 'good' : /^Your puzzle is set to|possible gap|loose piece/.test(l) ? 'warn' : 'info';
+    /^That matches|^Saved|^No gaps found|^All \d+ empty/.test(l)
+      ? 'good'
+      : /^Your puzzle is set to|possible gap|loose piece|colour of your table/.test(l)
+        ? 'warn'
+        : 'info';
   return {
     kind: 'finished',
     ok: gridMatches(project.grid, fin),
