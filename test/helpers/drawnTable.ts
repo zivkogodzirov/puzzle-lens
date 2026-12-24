@@ -380,6 +380,44 @@ export function patternedTable(seed: number): Drawn {
   return { img, at, shapes };
 }
 
+/** A printed letter (F), 80 × 110 px. */
+export function letter(x: number, y: number): Thing {
+  const bars = [rect(x, y, x + 16, y + 110), rect(x, y, x + 80, y + 16), rect(x, y + 48, x + 60, y + 64)];
+  return { has: (a, b) => bars.some((q) => q.has(a, b)), box: [x - 5, y - 5, x + 90, y + 120], rgb: [60, 60, 70] };
+}
+
+/** The front of a puzzle's box as printed: a pink sky with two soft clouds. */
+const SKY: Rgb = [228, 212, 208];
+const cloud = ([cx, cy]: Point): Thing => {
+  const far = (x: number, y: number) => Math.hypot((x - cx) / 75, (y - cy) / 40);
+  return {
+    has: (x, y) => far(x, y) < 1,
+    box: [cx - 80, cy - 45, cx + 80, cy + 45],
+    rgb: (x, y) => {
+      const k = Math.min(1, (1 - far(x, y)) * 2.2);
+      return [140, 110, 112].map((v, c) => SKY[c]! * (1 - k) + v * k) as Rgb;
+    },
+  };
+};
+
+/**
+ * The puzzle's box in the lower right corner of the photo, from x0, y0: grey sides with a red label on each, a white band with letters and the
+ * printed puzzle piece (a piece's shape without a cut edge, middle at x0 + 260, y0 + 130), and a picture: the sky, below it a dark city.
+ */
+export function puzzleBox(x0: number, y0: number, X = 1600, Y = 1200, band: Rgb = [232, 230, 226]): Thing[] {
+  const label = (x: number, y: number) => (x < x0 + 45 && y > y0 + 200 && y < y0 + 330) || (y < y0 + 45 && x > x0 + 300 && x < x0 + 420);
+  return [
+    { ...rect(x0, y0, X, Y), rgb: (x, y) => (label(x, y) ? [150, 70, 90] : [128, 124, 126]), rim: { px: 2, dark: 0.7 }, shadow: { px: 5, dark: 0.7 } },
+    { ...rect(x0 + 45, y0 + 45, X, Y), rgb: band },
+    { ...rect(x0 + 110, y0 + 210, X, Y), rgb: SKY },
+    cloud([x0 + 260, y0 + 280]),
+    cloud([x0 + 470, y0 + 300]),
+    { ...rect(x0 + 110, y0 + 390, X, Y), rgb: (x, y) => (((x >> 4) * 7 + (y >> 4) * 13) % 5 > 2 ? [60, 66, 96] : [130, 104, 92]) },
+    ...[90, 360, 460, 560].map((x) => letter(x0 + x, y0 + 75)),
+    { ...pieceShape([x0 + 260, y0 + 130], 38), rgb: [100, 118, 172] },
+  ];
+}
+
 /** A box lid or a sheet of paper (from 200, 200 to `corner`) with single pieces and touching pairs on it, and 11 pieces beside it. */
 export function tray(corner: Point, rgb: Rgb, singles: number, pairs: number, o: { pale?: boolean; seed?: number } = {}): Drawn {
   const spots: Point[] = [];

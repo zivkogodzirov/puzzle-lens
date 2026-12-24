@@ -16,7 +16,9 @@
  * - missed: neither (also when it is merged into another piece's outline without the clump flag, or
  *   only part of it is outlined);
  * - false: an outline (not cut) on no labelled piece at all, off / on the built picture;
- * - twice: two outlines (not cut) of the same thing: they share a quarter of the smaller one or more.
+ * - twice: two outlines (not cut) of the same thing: they share a quarter of the smaller one or more;
+ * - beside: an outline (not cut) on something that is no table (the label's `ignore`): the puzzle's
+ *   box, the table's rim, the floor, a coin. Not among the false ones: on many photos such things are heaps.
  * Recall = one by one / pieces, found = (one by one + in clump) / pieces, precision = outlines on
  * a piece / (those + false ones); cut outlines and those only on doubtful pieces are left out.
  * And the "?" (M10 part 5): how many outlines that are wrong by eye have one, and how many others.
@@ -79,8 +81,11 @@ const labels: LabelFile[] = readdirSync(LABEL_DIR)
  * (splitClumps.ts step 4). One by one 18 more; found 6 fewer on IMG_9127, 9244 and 9246: pieces beside such an outline, or two that it takes
  * in, counted as "in clump" until then. Those outlines were judged by eye (added to wrongOutlines), so caught is higher there. The two right
  * ones with a "?" on IMG_9375 were touching ones as well (with the iPhone's own pixels they are single pieces).
+ * M10 part 7 (2026-12-23), the puzzle's box: besideMax = outlines on something beside the table, at most (0 if not given). Before, 2, 3, 1
+ * and 5 on IMG_9374, 9377, 9381 and 9383: the puzzle piece printed on the box, its letters, its sides. What is left: a coin each on IMG_9274
+ * and 9383, and on IMG_9377 the narrow side of the small box, twice (not with WebKit's pixels).
  */
-const FLOOR: Record<string, { single: number; found: number; falseMax: number; twiceMax?: number; caught?: number; askedMax?: number }> = {
+const FLOOR: Record<string, { single: number; found: number; falseMax: number; twiceMax?: number; besideMax?: number; caught?: number; askedMax?: number }> = {
   // Twice: two heaps of pale pieces lying on each other (3 before part 4).
   IMG_9127: { single: 49, found: 53, falseMax: 0, twiceMax: 2, caught: 4 },
   IMG_9224: { single: 60, found: 67, falseMax: 4, caught: 10, askedMax: 2 },
@@ -89,7 +94,7 @@ const FLOOR: Record<string, { single: number; found: number; falseMax: number; t
   IMG_9246: { single: 39, found: 51, falseMax: 1, caught: 1, askedMax: 12 },
   IMG_9263: { single: 26, found: 26, falseMax: 0, caught: 2 },
   IMG_9264: { single: 26, found: 26, falseMax: 0 },
-  IMG_9274: { single: 21, found: 21, falseMax: 0, caught: 1 },
+  IMG_9274: { single: 21, found: 21, falseMax: 0, besideMax: 1, caught: 1 },
   IMG_9276: { single: 21, found: 21, falseMax: 0, caught: 1 },
   IMG_9280: { single: 8, found: 8, falseMax: 10, caught: 11 },
   IMG_9281: { single: 18, found: 18, falseMax: 0 },
@@ -105,13 +110,13 @@ const FLOOR: Record<string, { single: number; found: number; falseMax: number; t
   IMG_9374: { single: 119, found: 119, falseMax: 0, caught: 7, askedMax: 1 },
   IMG_9375: { single: 120, found: 120, falseMax: 0, caught: 13, askedMax: 2 },
   IMG_9376: { single: 120, found: 120, falseMax: 0, caught: 6 },
-  IMG_9377: { single: 119, found: 119, falseMax: 0, caught: 8 },
+  IMG_9377: { single: 119, found: 119, falseMax: 0, besideMax: 2, caught: 8 },
   IMG_9378: { single: 119, found: 119, falseMax: 0, caught: 4 },
   IMG_9379: { single: 115, found: 119, falseMax: 0, caught: 10 },
   IMG_9380: { single: 120, found: 120, falseMax: 0, caught: 8 },
   IMG_9381: { single: 117, found: 117, falseMax: 0, caught: 6 },
   IMG_9382: { single: 119, found: 119, falseMax: 0, caught: 14 },
-  IMG_9383: { single: 119, found: 119, falseMax: 0, caught: 13 },
+  IMG_9383: { single: 119, found: 119, falseMax: 0, besideMax: 1, caught: 13 },
   IMG_9384: { single: 119, found: 119, falseMax: 0, caught: 5 },
 };
 
@@ -128,6 +133,8 @@ interface Counts {
   onPiece: number;
   /** Pairs of outlines of the same thing (see the header). */
   twice: number;
+  /** Outlines on something beside the table (see the header). */
+  beside: number;
   /** Single outlines that are wrong by eye; those of them with a "?"; right ones with a "?". */
   wrong: number;
   caught: number;
@@ -184,6 +191,7 @@ const none = (): Counts => ({
   outlines: 0,
   onPiece: 0,
   twice: 0,
+  beside: 0,
   wrong: 0,
   caught: 0,
   asked: 0,
@@ -220,6 +228,7 @@ function countAgainst(L: LabelFile, found: Array<Pick<FoundPiece, 'outlineImg' |
   const r = none();
   const whole = found.filter((p) => !p.flags.cut);
   whole.forEach((a, i) => (r.twice += whole.slice(i + 1).filter((b) => outlineOverlap(a.outlineMm, b.outlineMm) >= 0.25).length));
+  r.beside = whole.filter((p) => p.outlineImg.length >= 6 && L.ignore.some((g) => inside(g, ...centroid(p.outlineImg)))).length;
   L.pieces.forEach((l, j) => {
     if (!scored(l)) return;
     r.pieces++;
@@ -309,7 +318,7 @@ describe.skipIf(labels.length === 0)('real photos, hand-counted pieces (scan as 
           .sort((a, b) => b[1] - a[1])
           .map(([t, n]) => `${t} ${n}`)
           .join(', ')}`,
-        `FLOOR: ${JSON.stringify(Object.fromEntries(Object.entries(got).map(([k, c]) => [k, { single: c.single, found: c.single + c.clump, falseMax: c.falseOff + c.falseOn, twiceMax: c.twice, caught: c.caught, askedMax: c.asked }])))}`,
+        `FLOOR: ${JSON.stringify(Object.fromEntries(Object.entries(got).map(([k, c]) => [k, { single: c.single, found: c.single + c.clump, falseMax: c.falseOff + c.falseOn, twiceMax: c.twice, besideMax: c.beside, caught: c.caught, askedMax: c.asked }])))}`,
       ].join('\n'),
     );
     for (const [photo, c] of Object.entries(got)) {
@@ -319,6 +328,7 @@ describe.skipIf(labels.length === 0)('real photos, hand-counted pieces (scan as 
       expect(c.single + c.clump, `${photo}: pieces found (one by one or in a clump)`).toBeGreaterThanOrEqual(f.found);
       expect(c.falseOff + c.falseOn, `${photo}: false pieces`).toBeLessThanOrEqual(f.falseMax);
       expect(c.twice, `${photo}: two outlines of the same thing`).toBeLessThanOrEqual(f.twiceMax ?? 0);
+      expect(c.beside, `${photo}: outlines on the box and other things beside the table`).toBeLessThanOrEqual(f.besideMax ?? 0);
       expect(c.caught, `${photo}: wrong outlines with a "?"`).toBeGreaterThanOrEqual(f.caught ?? 0);
       expect(c.asked, `${photo}: right outlines with a "?"`).toBeLessThanOrEqual(f.askedMax ?? 0);
     }

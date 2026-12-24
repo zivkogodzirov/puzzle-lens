@@ -432,7 +432,9 @@ const api: ReaderApi = {
         onPuzzle,
       };
       const outlinesPreview = r.pieces.map((p) => p.outlineImg.filter((_, i) => i % 4 < 2).map((v) => v * previewScale));
-      const regionsPreview = (r.regions ?? []).map((g) => ({ kind: g.kind, points: g.outlineImg.filter((_, i) => i % 4 < 2).map((v) => v * previewScale) }));
+      const regionsPreview = (r.regions ?? [])
+        .filter((g) => !g.part)
+        .map((g) => ({ kind: g.kind, points: g.outlineImg.filter((_, i) => i % 4 < 2).map((v) => v * previewScale) }));
       return {
         ...scan,
         coin,

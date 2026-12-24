@@ -23,8 +23,9 @@
  * 5. What the table can't flow into over the pixels left without crossing a dark line is a piece, too,
  *    or a few touching ones, however busy the print: pieces lost in a lamp's shine or in a shadow
  *    (tableFlow, closedAreas).
- * 6. A box, a lid or a sheet of paper on the table has print of its own. plainThings finds these; the
- *    piece finder drops the outlines on them (withoutPrint), unless they hold real pieces (a tray).
+ * 6. A box, a lid or a sheet of paper on the table has print of its own. plainThings finds these, with
+ *    the sides and the pictures of a box; the piece finder drops the outlines on them (withoutPrint),
+ *    unless they hold real pieces (a tray).
  */
 import type { Cv } from './loadCv';
 import { withScope } from './scope';
@@ -94,6 +95,27 @@ export const SURF = {
   thingBorder: 1.5,
   thingTint: 0.045,
   thingShade: 0.2,
+  /**
+   * What belongs to it although it isn't plain (wholeThings): the sides of a box, its pictures. Where the table can't flow to beside the plain
+   * part: all of such an area when at least `thingMost` of it is plain (the owner's boxes: from 0.37; a half-built puzzle with some plain
+   * print, or a bag: at most 0.25), else so far from the plain part (× a piece's side).
+   */
+  thingMost: 0.3,
+  thingReach: 2.5,
+  /**
+   * Printed sky can have the table's colour. A smooth area is no table but a part of the thing when that shuts it in along this share of its
+   * border (without what is smaller than `thingSmall` pieces: clouds, loose pieces), it has a tint of its own, and it is at most
+   * `thingShutArea` of the table (a box can lie across the photo, with table on both sides in different light). The sky on the owner's box:
+   * 0.5 with a tint of 0.038. Table beside a box: 0.34 with 0.024; inside a built puzzle: 0.
+   */
+  thingShut: 0.25,
+  thingShutTint: 0.03,
+  thingShutArea: 0.25,
+  thingSmall: 5,
+  /** Its outline: without strips narrower than twice this (× a piece's side), such as the table's rim behind a box… */
+  thingStrip: 0.35,
+  /** …and dents closed when at most this share of all inside is table then. */
+  thingDent: 0.02,
   /** Radius of the largest circle inside, relative to √area: whole pieces ≥ 0.23, letters on a box 0.13–0.19. */
   thick: 0.2,
   /** …narrower than 2 × this (× a piece's side): a strip, not a piece. */
@@ -690,11 +712,22 @@ export function markBuilt(cv: Cv, mask: Uint8Array, o: Vec2[], table: Uint8Array
   for (let q = 0; q < m.length; q++) if (m[q]) mask[at(q)] = 1;
 }
 
+/** The plain things on the table (plainThings). Points in px of the small image. */
+export interface PlainThings {
+  /** The number of the one that a point belongs to, with the sides of a box and its pictures: 0 = none. */
+  at: (x: number, y: number) => number;
+  /** The same number for all that touch each other: the front of a box and its sides can be plain things of their own. */
+  group: (thing: number) => number;
+  /** An outline round each, with what lies on it (px of the small image). */
+  outlines: Vec2[][];
+}
+
 /**
- * Plain things lying on the table (a box, a lid, a tray, a sheet of paper): the number of the one at a point, 0 = none.
+ * Plain things lying on the table: a box, a lid, a tray, a sheet of paper.
  * Such a surface is smooth, bigger than a piece, another colour than the table near it, and most of its border away from the
  * pieces (`pieces`) is a colour step. A lamp's shine has no steps round it, and table shut in by a built puzzle has the
- * table's colour. Null when there is none. Worked out at half the size: a thing is bigger than a piece.
+ * table's colour. Null when there is none. Worked out at half the size: a thing is bigger than a piece. `flow`: where the table
+ * flows to (tableFlow).
  */
 export function plainThings(
   cv: Cv,
@@ -703,7 +736,8 @@ export function plainThings(
   allowed: Uint8Array,
   pieces: Uint8Array,
   piecePx: number,
-): ((x: number, y: number) => number) | null {
+  flow: Uint8Array,
+): PlainThings | null {
   const w = img.width >> 1;
   const h = img.height >> 1;
   const n = w * h;
@@ -714,6 +748,8 @@ export function plainThings(
   const onPiece = new Uint8Array(n);
   const range = new Uint8Array(n);
   const table = new Uint8Array(n);
+  const flows = new Uint8Array(n);
+  const rgb = new Uint8Array(n * 3);
   for (let y = 0, p = 0; y < h; y++)
     for (let x = 0; x < w; x++, p++) {
       const a = 2 * y * img.width + 2 * x;
@@ -722,6 +758,7 @@ export function plainThings(
       onPiece[p] = pieces[a]! | pieces[a + 1]! | pieces[b]! | pieces[b + 1]!;
       range[p] = Math.max(smooth.range[a]!, smooth.range[a + 1]!, smooth.range[b]!, smooth.range[b + 1]!);
       table[p] = smooth.table[a]!;
+      flows[p] = flow[a]! | flow[a + 1]! | flow[b]! | flow[b + 1]!;
     }
   const lab = withScope((sc) => {
     // Smooth patches: those that are mostly smooth table are table.
@@ -742,7 +779,8 @@ export function plainThings(
     const m = sc.keep(new cv.Mat(img.height, img.width, cv.CV_8UC3));
     m.data.set(img.rgb);
     cv.resize(m, m, new cv.Size(w, h), 0, 0, cv.INTER_AREA);
-    const steps = areaSteps({ width: w, height: h, rgb: m.data }, lab, nl, isTable, (i) => big[i] === 1, side);
+    rgb.set(m.data);
+    const steps = areaSteps({ width: w, height: h, rgb }, lab, nl, isTable, (i) => big[i] === 1, side);
     // Every patch grows to its edges.
     for (let p = 0; p < n; p++) if (lab[p] && area[lab[p]!]! < SURF.coreMin * area1) lab[p] = 0;
     growAll(w, h, lab, (p) => !free[p] || onPiece[p] === 1, range);
@@ -777,10 +815,193 @@ export function plainThings(
       if (k && (k.tint >= SURF.thingTint || k.shade >= SURF.thingShade)) thing[i] = 1;
     }
     if (!thing.includes(1)) return null;
-    for (let p = 0; p < n; p++) if (!thing[lab[p]!]) lab[p] = 0;
+    // The other smooth areas in the table's own tint, darker or brighter, are table where it could not flow to: in a shadow with a hard
+    // edge, on the other side of a box that lies across the photo.
+    const more = Uint8Array.from({ length: nl }, (_, i) => (big[i] && !thing[i] && (steps.get(i)?.tint ?? 1) < SURF.thingTint ? 1 : 0));
+    for (let p = 0; p < n; p++) {
+      const i = lab[p]!;
+      if (thing[i]) continue;
+      if (more[i]) flows[p] = 1;
+      lab[p] = 0;
+    }
     return lab;
   });
-  return lab && ((x, y) => lab[Math.min(h - 1, y >> 1) * w + Math.min(w - 1, x >> 1)]!);
+  if (!lab) return null;
+  const { whole, isTable } = wholeThings(cv, { width: w, height: h, rgb }, lab, { free, onPiece, flows, piecePx: area1 });
+  return {
+    at: (x, y) => whole[Math.min(h - 1, y >> 1) * w + Math.min(w - 1, x >> 1)]!,
+    group: joinTouching(w, h, whole),
+    outlines: thingOutlines(cv, w, h, whole, isTable, area1).map((o) => o.map(([x, y]) => [2 * x + 0.5, 2 * y + 0.5])),
+  };
+}
+
+/** Connected areas of the marked pixels: the number of each pixel's area (0 = none), and how many pixels each has. */
+function areasOf(cv: Cv, w: number, h: number, marked: (p: number) => boolean): { lab: Int32Array; size: number[] } {
+  return withScope((sc) => {
+    const m = sc.keep(new cv.Mat(h, w, cv.CV_8UC1));
+    const d: Uint8Array = m.data;
+    for (let p = 0; p < d.length; p++) d[p] = marked(p) ? 255 : 0;
+    const lab = sc.keep(new cv.Mat());
+    const stats = sc.keep(new cv.Mat());
+    const n: number = cv.connectedComponentsWithStats(m, lab, stats, sc.keep(new cv.Mat()), 4, cv.CV_32S);
+    const st: Int32Array = stats.data32S;
+    return { lab: lab.data32S.slice(), size: Array.from({ length: n }, (_, i) => (i ? st[i * 5 + 4]! : 0)) };
+  });
+}
+
+/**
+ * The plain things (`plain`: their numbers) with all that belongs to them (SURF.thingMost …): the box round a plain front, with its sides, its
+ * letters and its picture. `free`: may be looked at; `onPiece`: an outline; `flows`: the table flows there, which it also does over printed
+ * sky in its own colour. And which pixels are the table round them.
+ */
+function wholeThings(
+  cv: Cv,
+  img: Pick<SmallRgb, 'width' | 'height' | 'rgb'>,
+  plain: Int32Array,
+  o: { free: Uint8Array; onPiece: Uint8Array; flows: Uint8Array; piecePx: number },
+): { whole: Int32Array; isTable: (p: number) => boolean } {
+  const { width: w, height: h } = img;
+  const n = w * h;
+  const { free, onPiece, flows, piecePx } = o;
+  const side = Math.sqrt(piecePx);
+  // The table is the largest area it flows over; others may be shut in by a thing.
+  const open = areasOf(cv, w, h, (p) => flows[p] === 1 && !plain[p]);
+  const table = open.size.reduce((best, size, i) => (size > open.size[best]! ? i : best), 0);
+  const other = areasOf(cv, w, h, (p) => free[p] === 1 && !plain[p] && !flows[p]);
+  const border = new Float64Array(open.size.length);
+  const by = open.size.map(() => new Map<number, number>());
+  for (let y = 0, p = 0; y < h; y++)
+    for (let x = 0; x < w; x++, p++) {
+      const i = open.lab[p]!;
+      if (!i || i === table) continue;
+      for (const [dx, dy] of [
+        [-1, 0],
+        [1, 0],
+        [0, -1],
+        [0, 1],
+      ] as const) {
+        const q = p + dy * w + dx;
+        if (x + dx < 0 || x + dx >= w || y + dy < 0 || y + dy >= h || open.lab[q] === i) continue;
+        // (There is an edge between the two.)
+        let thing = 0;
+        for (let k = 1; k <= 6 && !thing; k++) {
+          const u = x + k * dx;
+          const v = y + k * dy;
+          if (u >= 0 && u < w && v >= 0 && v < h) thing = plain[v * w + u]!;
+        }
+        if (thing) by[i]!.set(thing, (by[i]!.get(thing) ?? 0) + 1);
+        if (thing || !other.lab[q] || other.size[other.lab[q]!]! >= SURF.thingSmall * piecePx) border[i]!++;
+      }
+    }
+  const steps = areaSteps(
+    img,
+    open.lab,
+    open.size.length,
+    (i) => i === table,
+    (i) => by[i]!.size > 0,
+    side,
+  );
+  const most = (votes: Map<number, number>) => [...votes].sort((a, b) => b[1] - a[1])[0]![0];
+  const thingOf = by.map((votes, i) => {
+    if (!votes.size) return 0;
+    const share = [...votes.values()].reduce((a, b) => a + b, 0) / border[i]!;
+    const own = (steps.get(i)?.tint ?? 0) >= SURF.thingShutTint && open.size[i]! <= SURF.thingShutArea * open.size[table]!;
+    return share >= SURF.thingShut && own ? most(votes) : 0;
+  });
+  const whole = plain.slice();
+  for (let p = 0; p < n; p++) if (!whole[p]) whole[p] = thingOf[open.lab[p]!]!;
+  // What the table can't flow to beside these.
+  const beside = areasOf(cv, w, h, (p) => free[p] === 1 && !onPiece[p] && (whole[p]! > 0 || !open.lab[p]));
+  const held = beside.size.map(() => new Map<number, number>());
+  for (let p = 0; p < n; p++) if (whole[p] && beside.lab[p]) held[beside.lab[p]!]!.set(whole[p]!, (held[beside.lab[p]!]!.get(whole[p]!) ?? 0) + 1);
+  const all = held.map((votes, i) => (votes.size && [...votes.values()].reduce((a, b) => a + b, 0) >= SURF.thingMost * beside.size[i]! ? most(votes) : 0));
+  let ring: number[] = [];
+  for (let p = 0; p < n; p++) {
+    const i = beside.lab[p]!;
+    if (whole[p]) !all[i] && ring.push(p);
+    else if (all[i]) whole[p] = all[i]!;
+  }
+  for (let d = 0; d < SURF.thingReach * side && ring.length; d++) {
+    const next: number[] = [];
+    for (const p of ring) {
+      const x = p % w;
+      for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w])
+        if (q >= 0 && q < n && !whole[q] && beside.lab[q]) {
+          whole[q] = whole[p]!;
+          next.push(q);
+        }
+    }
+    ring = next;
+  }
+  return { whole, isTable: (p) => open.lab[p] === table };
+}
+
+/** For each number in a map of areas, one number for all whose areas touch each other. */
+function joinTouching(w: number, h: number, areas: Int32Array): (area: number) => number {
+  const up = new Map<number, number>();
+  const root = (a: number): number => (up.has(a) ? root(up.get(a)!) : a);
+  const join = (a: number, b: number) => {
+    if (b && a !== b && root(a) !== root(b)) up.set(root(a), root(b));
+  };
+  for (let y = 0, p = 0; y < h; y++)
+    for (let x = 0; x < w; x++, p++) {
+      const a = areas[p]!;
+      if (!a) continue;
+      if (x + 1 < w) join(a, areas[p + 1]!);
+      if (y + 1 < h) join(a, areas[p + w]!);
+    }
+  return root;
+}
+
+/**
+ * An outline round each thing: with what lies on it (an outline is a hole in it) and without strips that run off it. A box has no dents: they
+ * are closed where no table is in them (a dark picture on it that may not be looked at).
+ */
+function thingOutlines(cv: Cv, w: number, h: number, whole: Int32Array, isTable: (p: number) => boolean, piecePx: number): Vec2[][] {
+  const strip = Math.round(SURF.thingStrip * Math.sqrt(piecePx));
+  // With a margin: beyond the photo's edge there is nothing, so a strip along it is as narrow as it looks.
+  const pad = strip + 1;
+  const W = w + 2 * pad;
+  const outlines = withScope((sc) => {
+    const m = sc.keep(cv.Mat.zeros(h + 2 * pad, W, cv.CV_8UC1));
+    const d: Uint8Array = m.data;
+    for (let p = 0; p < whole.length; p++) if (whole[p]) d[(Math.floor(p / w) + pad) * W + (p % w) + pad] = 255;
+    const round = () => {
+      const c = sc.keep(new cv.MatVector());
+      cv.findContours(m, c, sc.keep(new cv.Mat()), cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+      return c;
+    };
+    cv.drawContours(m, round(), -1, new cv.Scalar(255), cv.FILLED);
+    cv.morphologyEx(m, m, cv.MORPH_OPEN, sc.keep(cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(2 * strip + 1, 2 * strip + 1))));
+    const contours = round();
+    const out: Array<{ own: Vec2[]; hull: Vec2[] }> = [];
+    const points = (c: { data32S: Int32Array }): Vec2[] => {
+      const v = c.data32S;
+      return Array.from({ length: v.length / 2 }, (_, k) => [v[2 * k]! - pad, v[2 * k + 1]! - pad]);
+    };
+    for (let i = 0; i < contours.size(); i++) {
+      const c = sc.keep(contours.get(i));
+      if (cv.contourArea(c) < SURF.thingMin * piecePx) continue;
+      const a = sc.keep(new cv.Mat());
+      const b = sc.keep(new cv.Mat());
+      cv.approxPolyDP(c, a, 1.5, true);
+      cv.convexHull(a, b, false, true);
+      out.push({ own: points(a), hull: points(b) });
+    }
+    return out;
+  });
+  return outlines.map(({ own, hull }) => {
+    const b = polygonBox(hull, w, h);
+    let open = 0;
+    let all = 0;
+    if (b)
+      for (let q = 0; q < b.m.length; q++) {
+        if (!b.m[q]) continue;
+        all++;
+        if (isTable((b.y0 + Math.floor(q / b.bw)) * w + b.x0 + (q % b.bw))) open++;
+      }
+    return open <= SURF.thingDent * all ? hull : own;
+  });
 }
 
 /** Every labelled area grows over the unlabelled pixels (0) that aren't blocked, smoothest first: they meet at the edges. */

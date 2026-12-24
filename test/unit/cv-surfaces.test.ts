@@ -17,12 +17,14 @@ import {
   drawTable,
   findOn,
   inOutline,
+  letter,
   measure,
   MIXED,
   patternedTable,
   piece,
   pieceShape,
   PINK,
+  puzzleBox,
   randomTable,
   rect,
   ROWS,
@@ -233,19 +235,21 @@ describe('tableFlow and closedAreas: what the table cannot flow into', () => {
 
 describe('plainThings: a box or a sheet on the table', () => {
   const none = new Uint8Array(W * H);
-  const at = (cv: Cv, things: Thing[], o: DrawOptions = {}, pieces = none) => {
-    const { img, allowed, smooth } = look(cv, things, o);
-    return plainThings(cv, img, smooth, allowed, pieces, PIECE_PX);
+  const thingsOf = (cv: Cv, { img, allowed, smooth }: Pick<ReturnType<typeof look>, 'img' | 'allowed' | 'smooth'>, pieces = none) => {
+    const { table, relief } = pieceSurfaces(img, { allowed, smooth, taken: pieces, piecePx: PIECE_PX });
+    const flow = tableFlow(img.width, img.height, table, (p) => pieces[p] === 1 || !allowed[p], relief);
+    return plainThings(cv, img, smooth, allowed, pieces, PIECE_PX, flow);
   };
+  const at = (cv: Cv, things: Thing[], o: DrawOptions = {}, pieces = none) => thingsOf(cv, look(cv, things, o), pieces);
 
   it('is found by its tint and its hard border; the bare table and a soft shine are not', async () => {
     const cv = await getCv();
     const box: Thing = { ...rect(150, 90, 360, 260), rgb: [196, 192, 194], shadow: { px: 3, dark: 0.7 } };
     const thing = at(cv, [box])!;
     expect(thing).not.toBeNull();
-    expect(thing(250, 170)).toBeGreaterThan(0);
-    expect(thing(60, 60)).toBe(0);
-    expect(thing(W - 1, H - 1)).toBe(0);
+    expect(thing.at(250, 170)).toBeGreaterThan(0);
+    expect(thing.at(60, 60)).toBe(0);
+    expect(thing.at(W - 1, H - 1)).toBe(0);
     // Table shut in by a built frame has the table's colour.
     expect(at(cv, [frame(40, 60, 400, 300, 60)])).toBeNull();
     // A lamp: 20 % brighter and bluer, without a border.
@@ -276,8 +280,11 @@ describe('plainThings: a box or a sheet on the table', () => {
     const loose = small([250, 180], DARK);
     const pieces = Uint8Array.from(none, (_, p) => (loose.has(p % W, Math.floor(p / W)) ? 1 : 0));
     const thing = at(cv, [box, loose], {}, pieces)!;
-    expect(thing(170, 110)).toBeGreaterThan(0);
-    expect(thing(340, 240)).toBe(thing(170, 110));
+    expect(thing.at(170, 110)).toBeGreaterThan(0);
+    expect(thing.at(340, 240)).toBe(thing.at(170, 110));
+    // Its outline takes the piece in.
+    expect(thing.outlines).toHaveLength(1);
+    expect(measure(thing.outlines[0]!.flat()).area / (210 * 170)).toBeCloseTo(1, 1);
     const img = asSmall(drawTable([box], { width: W - 1, height: H - 1, noise: 3 }));
     const allowed = new Uint8Array((W - 1) * (H - 1)).fill(1);
     const smooth = smoothTable(
@@ -288,9 +295,89 @@ describe('plainThings: a box or a sheet on the table', () => {
       () => false,
       PIECE_PX,
     )!;
-    const odd = plainThings(cv, img, smooth, allowed, new Uint8Array(allowed.length), PIECE_PX)!;
-    expect(odd(250, 170)).toBeGreaterThan(0);
-    expect(odd(W - 2, H - 2)).toBe(0);
+    const odd = thingsOf(cv, { img, allowed, smooth }, new Uint8Array(allowed.length))!;
+    expect(odd.at(250, 170)).toBeGreaterThan(0);
+    expect(odd.at(W - 2, H - 2)).toBe(0);
+  });
+
+  // A box in the photo's lower right corner: grey sides, a white front, and on it a dark picture with an opening for the sky.
+  const FRONT = rect(170, 110, W, H);
+  const PICTURE = rect(230, 170, W, H);
+  const SKY = rect(236, 176, W, 240);
+  const boxInCorner: Thing[] = [
+    { ...rect(140, 80, W, H), has: (x, y) => rect(140, 80, W, H).has(x, y) && !SKY.has(x, y), rgb: [120, 118, 122], shadow: { px: 3, dark: 0.7 } },
+    { ...FRONT, has: (x, y) => FRONT.has(x, y) && !SKY.has(x, y), rgb: [226, 218, 230] },
+    { ...PICTURE, has: (x, y) => PICTURE.has(x, y) && !SKY.has(x, y), rgb: (x, y) => (((x >> 3) + (y >> 3)) % 2 ? [70, 80, 110] : [120, 90, 70]) },
+  ];
+  /** The table's colour through the opening, with a tint of its own. */
+  const sky = (tint: number) => (x: number, y: number) => (SKY.has(x, y) ? ([1 + tint, 1, 1] as Rgb) : 1);
+  const SIDE: Point = [155, 200];
+  const CITY: Point = [400, 320];
+  const IN_SKY: Point = [360, 208];
+
+  it('a box is one thing with its sides, its picture and printed sky in the table’s colour (M10 part 7)', async () => {
+    const cv = await getCv();
+    const box = at(cv, boxInCorner, { light: sky(0.04) })!;
+    for (const p of [[200, 140], SIDE, CITY, IN_SKY] as Point[]) expect(box.at(...p), `${p}`).toBeGreaterThan(0);
+    for (const p of [
+      [60, 60],
+      [100, 300],
+      [400, 40],
+    ] as Point[])
+      expect(box.at(...p), `${p}`).toBe(0);
+    expect(box.outlines).toHaveLength(1);
+    expect(measure(box.outlines[0]!.flat()).area / ((W - 140) * (H - 80))).toBeCloseTo(1, 1);
+    // Without the rule for shut-in areas the sky is table, and so it is with the table's very colour, or as big as the table.
+    expect(at(cv, boxInCorner, { light: sky(0.01) })!.at(...IN_SKY)).toBe(0);
+    const seen = (change: Partial<typeof SURF>, things: Thing[], p: Point): boolean => {
+      Object.assign(SURF, change);
+      try {
+        return at(cv, things, { light: sky(0.04) })!.at(...p) > 0;
+      } finally {
+        Object.assign(SURF, SURF0);
+      }
+    };
+    for (const change of [{ thingShut: 2 }, { thingShutArea: 0.1 }]) expect(seen(change, boxInCorner, IN_SKY), JSON.stringify(change)).toBe(false);
+    // The far end of its picture belongs to it because most of the box is plain or near that, however far it is.
+    expect(seen({ thingReach: 0.5 }, boxInCorner, [470, 350])).toBe(true);
+    expect(seen({ thingReach: 0.5, thingMost: 2 }, boxInCorner, [470, 350])).toBe(false);
+  });
+
+  it('its outline takes in what can’t be looked at on it, but no table (M10 part 7)', async () => {
+    const cv = await getCv();
+    const paper: Rgb = [226, 218, 230];
+    const L = [rect(80, 60, 200, 300), rect(80, 200, 380, 300)];
+    const corner = at(cv, [{ has: (x, y) => L.some((r) => r.has(x, y)), box: [72, 52, 388, 308], rgb: paper, shadow: { px: 3, dark: 0.7 } }])!;
+    expect(corner.outlines).toHaveLength(1);
+    expect(measure(corner.outlines[0]!.flat()).area / (120 * 240 + 180 * 100)).toBeCloseTo(1, 1);
+    // The same, with something in the dent that isn't looked at.
+    const l = look(cv, [{ ...rect(80, 60, 380, 300), rgb: paper, shadow: { px: 3, dark: 0.7 } }]);
+    const allowed = l.allowed.map((a, p) => (rect(200, 60, 390, 200).has(p % W, Math.floor(p / W)) ? 0 : a));
+    const whole = thingsOf(cv, { ...l, allowed })!;
+    expect(whole.outlines).toHaveLength(1);
+    // (But for the corner that isn't seen.)
+    const share = measure(whole.outlines[0]!.flat()).area / (300 * 240);
+    expect(share > 0.8 && share < 1.03, `${share}`).toBe(true);
+  });
+
+  it('only what is near it belongs to a sheet of paper on a built puzzle; table that a box and a puzzle shut in stays table (M10 part 7)', async () => {
+    const cv = await getCv();
+    const busy = (x: number, y: number): Rgb => (((x >> 3) + (y >> 3)) % 2 ? [70, 80, 110] : [120, 90, 70]);
+    const sheet: Thing = { ...rect(60, 60, 170, 150), rgb: [226, 218, 230] };
+    const on = at(cv, [{ ...rect(30, 30, 450, 330), rgb: busy }, sheet])!;
+    expect(on.at(110, 100)).toBeGreaterThan(0);
+    expect(on.at(200, 100)).toBeGreaterThan(0);
+    expect(on.at(400, 280)).toBe(0);
+    // Table from 150 to 330 between a box on the left, and a puzzle round the rest, a little darker there.
+    const hole = rect(150, 90, 330, 270);
+    const round = rect(150, 30, 390, 330);
+    const things: Thing[] = [
+      { ...rect(30, 30, 150, 330), rgb: [226, 218, 230], shadow: { px: 3, dark: 0.7 } },
+      { ...round, has: (x, y) => round.has(x, y) && !hole.has(x, y), rgb: busy },
+    ];
+    const between = at(cv, things, { light: (x, y) => (hole.has(x, y) ? 0.95 : 1) })!;
+    expect(between.at(90, 180)).toBeGreaterThan(0);
+    expect(between.at(240, 180)).toBe(0);
   });
 });
 
@@ -676,10 +763,6 @@ describe('the second look: what is no piece', () => {
   it('counts no letters on a box, but the pieces in a tray', async () => {
     const cv = await getCv();
     const box: Thing = { ...rect(200, 200, 760, 620), rgb: [232, 230, 226], rim: { px: 2, dark: 0.75 }, shadow: { px: 5, dark: 0.6 } };
-    const letter = (x: number, y: number): Thing => {
-      const bars = [rect(x, y, x + 16, y + 110), rect(x, y, x + 80, y + 16), rect(x, y + 48, x + 60, y + 64)];
-      return { has: (a, b) => bars.some((q) => q.has(a, b)), box: [x - 5, y - 5, x + 90, y + 120], rgb: [60, 60, 70] };
-    };
     const loose: Point[] = [...row(2, 1000, 250, 250), ...row(2, 1000, 500, 250), ...row(4, 300, 850, 300)];
     const { before, after } = both(cv, drawTable([box, letter(260, 260), letter(380, 260), ...dark(loose)]));
     expect(wrong(before, loose).length).toBeGreaterThan(1);
@@ -688,7 +771,7 @@ describe('the second look: what is no piece', () => {
     const inTray: Point[] = [...row(2, 300, 300, 150), [600, 320], [320, 480], [520, 490]];
     const lid = both(cv, drawTable([box, ...dark([...inTray, ...loose])]));
     expect(hits(lid.after, [...inTray, ...loose], true)).toHaveLength(13);
-    // Three printed pieces among six letters don't make it a tray: the letters still go.
+    // Three printed pieces among six letters don't make it a tray: all of the print goes, the printed pieces too (M10 part 7).
     const wide: Thing = { ...box, ...rect(200, 200, 860, 720) };
     const logo = row(3, 300, 560, 130);
     const title = row(6, 240, 250, 100);
@@ -696,8 +779,227 @@ describe('the second look: what is no piece', () => {
     const front = [wide, ...title.map(([x, y]) => letter(x, y)), ...logo.map((p): Thing => ({ ...pieceShape(p, 34), rgb: DARK }))];
     const cover = both(cv, drawTable([...front, ...dark(beside)]));
     expect(wrong(cover.before, [...beside, ...logo])).toHaveLength(6);
-    expect(wrong(cover.after, [...beside, ...logo])).toHaveLength(0);
+    expect(hits(cover.before, logo)).toHaveLength(3);
+    expect(cover.after.pieces).toHaveLength(8);
     expect(hits(cover.after, beside, true)).toHaveLength(8);
+  });
+
+  /** What counts: nothing that is cut off, by the photo's edge or by a part of it that isn't looked at (the city on the box). */
+  const counted = (r: FindResult) => r.pieces.filter((p) => !p.flags.cut);
+
+  /** What is shown of the areas: the parts of a box aren't (FoundRegion.part). */
+  const areas = (r: FindResult) => r.regions.filter((g) => !g.part);
+
+  it('nothing on the puzzle’s box counts, and it is one object; the pieces beside it all stay (M10 part 7)', async () => {
+    const cv = await getCv();
+    // Some lie against its sides, and in the shadow that it throws to the left.
+    const at: Point[] = [
+      ...[...row(6, 130, 130, 240), ...row(6, 130, 330, 240), ...row(3, 130, 560, 220), ...row(3, 130, 760, 220), ...row(3, 130, 960, 220)],
+      [780, 700],
+      [780, 880],
+      [1000, 511],
+      [1250, 511],
+    ];
+    const shadow = (deep: number, wide: number) => (x: number, y: number) =>
+      x < 860 && y > 520 ? 1 - deep / (1 + Math.exp((660 - x) / wide)) / (1 + Math.exp((560 - y) / wide)) : 1;
+    const clouds = [...row(7, 1015, 810, 88), ...row(7, 1040, 895, 84)].map(([cx, cy]): Thing => ({
+      has: (x, y) => Math.hypot((x - cx) / 32, (y - cy) / 18) < 1,
+      box: [cx - 34, cy - 20, cx + 34, cy + 20],
+      rgb: [140, 110, 112],
+    }));
+    for (const [name, more, light] of [
+      ['as it is', [], undefined],
+      ['with a sky full of clouds', clouds, undefined],
+      ['in a soft shadow', [], shadow(0.35, 10)],
+      ['in a hard one', [], shadow(0.45, 2)],
+      ['in a deep one', [], shadow(0.6, 3)],
+    ] as Array<[string, Thing[], DrawOptions['light']]>) {
+      const { before, after } = both(cv, drawTable([...puzzleBox(860, 560), ...more, ...at.map((p, i) => piece(p, MIXED[i % 5]!))], { light }));
+      expect(hits(before, [[1120, 690]]), name).toHaveLength(1);
+      expect(hits(after, at, true), name).toHaveLength(at.length);
+      expect(counted(after), name).toHaveLength(at.length);
+      // (In the deeper shadows, areas of their own are left beside it.)
+      const [one, ...others] = areas(after).filter((g) => !light || measure(g.outlineImg).area > 100_000);
+      expect([one!.kind, others.length], name).toEqual(['object', 0]);
+      // (Without the lower right corner, which is all city.)
+      const share = measure(one!.outlineImg).area / (740 * 640);
+      expect(share > 0.75 && share < 1.03, `${name}: ${share}`).toBe(true);
+    }
+  }, 30_000);
+
+  it('pieces pushed right up against a box stay, in its narrow shadow, too (M10 part 7)', async () => {
+    const cv = await getCv();
+    const round = [...row(6, 130, 130, 240), ...row(3, 130, 560, 220), ...row(3, 130, 760, 220), ...row(3, 130, 960, 220)];
+    // The shadow reaches 30 px from its left side and its top.
+    const step = (t: number) => 1 / (1 + Math.exp(-t / 2));
+    const light = (x: number, y: number) => (x < 860 || y < 560 ? 1 - 0.4 * step(x - 830) * step(y - 530) : 1);
+    // A piece reaches 56 px to the right of its middle, and 38 px down.
+    for (const gap of [0, 2, 5, 9]) {
+      const close: Point[] = [...row(3, 860 - 56 - gap, 660, 0, 170), ...row(4, 960, 560 - 38 - gap, 170)];
+      const at = [...round, ...close];
+      const things = [...puzzleBox(860, 560), ...round.map((p, i) => piece(p, MIXED[i % 5]!)), ...close.map((p, i) => piece(p, MIXED[i % 5]!))];
+      const { before, after } = both(cv, drawTable(things, { light, seed: 4 }));
+      // (Those with an outline of their own: one can melt into the box's side.)
+      expect(hits(before, close, true).length, `${gap} px`).toBeGreaterThan(2);
+      expect(
+        hits(before, at, true).filter((p) => !hits(after, [p], true).length),
+        `${gap} px`,
+      ).toEqual([]);
+    }
+  });
+
+  it('a built puzzle on a white board is still shown, and a smooth part of it is no box (M10 part 7)', async () => {
+    const cv = await getCv();
+    const busy = (x: number, y: number): Rgb => (((x >> 4) * 7 + (y >> 4) * 13) % 5 > 2 ? [60, 66, 96] : [130, 104, 92]);
+    const white: Rgb = [226, 218, 230];
+    const board: Thing = { ...rect(260, 160, 1340, 860), rgb: white, shadow: { px: 4, dark: 0.7 } };
+    const beside = dark(row(5, 160, 1080, 300));
+    const on = both(cv, drawTable([board, { ...rect(400, 280, 1100, 760), rgb: busy }, ...beside])).after;
+    expect(areas(on).filter((g) => g.kind === 'assembled')).toHaveLength(1);
+    const sky = both(cv, drawTable([{ ...rect(300, 160, 1300, 860), rgb: busy }, { ...rect(560, 330, 860, 600), rgb: white }, ...beside])).after;
+    expect(areas(sky).map((g) => g.kind)).toEqual(['assembled']);
+  });
+
+  it('touching pieces in the shadow of a box stay, however hard the shadow’s edge (M10 part 7)', async () => {
+    const cv = await getCv();
+    const pair = (x: number, y: number): Point[] => row(2, x, y, 73);
+    const round = [...row(6, 130, 130, 240), ...row(6, 130, 330, 240), ...row(3, 130, 560, 220), ...row(3, 130, 760, 220), ...row(3, 130, 960, 220)];
+    const few = [...pair(700, 640), ...pair(690, 800), ...pair(700, 960), ...pair(700, 1110)];
+    const more = [...pair(700, 640), ...pair(690, 760), ...row(2, 700, 880, 90), ...pair(700, 1000), ...pair(700, 1110)];
+    for (const [name, on, colours, deep, wide, seed] of [
+      ['a soft edge', few, MIXED, 0.35, 10, 6],
+      ['a hard edge', more, [DARK, [150, 110, 90], [212, 194, 190]], 0.45, 2, 11],
+    ] as Array<[string, Point[], Rgb[], number, number, number]>) {
+      const step = (t: number) => 1 / (1 + Math.exp(-t / wide));
+      const things = [
+        ...puzzleBox(860, 560, 1600, 1200, [232, 226, 234]),
+        ...round.map((p, i) => piece(p, MIXED[i % 5]!)),
+        ...on.map((p, i) => piece(p, colours[i % colours.length]!)),
+      ];
+      const { before, after } = both(cv, drawTable(things, { seed, light: (x, y) => (x < 860 ? 1 - deep * step(x - 630) * step(y - 540) : 1) }));
+      const at = [...round, ...on];
+      // (Not all are found in such a shadow, but none that is may go.)
+      expect(hits(before, on).length, name).toBeGreaterThan(1);
+      expect(
+        hits(before, at).filter((p) => !hits(after, [p]).length),
+        name,
+      ).toEqual([]);
+    }
+  });
+
+  it('real pieces lying on a box, a sheet of paper or in a tray stay, also dark ones (M10 part 7)', async () => {
+    const cv = await getCv();
+    const beside = row(5, 160, 1080, 300);
+    const deep = { rim: { px: 2, dark: 0.55 } };
+    const wall: Thing = { ...rect(300, 260, 900, 800), rgb: [128, 124, 126], rim: { px: 2, dark: 0.7 }, shadow: { px: 5, dark: 0.7 } };
+    const label = (x: number): Thing => ({ ...rect(x, 278, x + 60, 308), rgb: [180, 60, 90] });
+    const white: Rgb = [232, 226, 234];
+    const bottom: Thing = { ...rect(365, 325, 835, 735), rgb: white, rim: { px: 2, dark: 0.8 } };
+    const faint = { rim: { px: 1.5, dark: 0.9 }, shadow: { px: 3, dark: 0.85 } };
+    const scenes: Array<[string, Thing[], Point[]]> = [
+      ['among the print of a box', [...puzzleBox(860, 200, 1600, 960), piece([1500, 500], [150, 110, 90], deep)], [[1500, 500]]],
+      ['one dark piece in a tray', [wall, bottom, piece([600, 520], DARK)], [[600, 520]]],
+      // (A seventh of the dark pieces on the owner's photos have no dark line round them that can be told from print.)
+      ['one with a faint edge', [wall, bottom, piece([600, 520], [44, 46, 58], faint)], [[600, 520]]],
+      [
+        'three in one with print on its sides',
+        [wall, label(400), label(520), label(640), label(760), bottom, ...dark([...row(2, 480, 400, 220), [480, 520]])],
+        [...row(2, 480, 400, 220), [480, 520]],
+      ],
+      [
+        'two in the colour of the paper they lie on',
+        [
+          { ...rect(300, 260, 900, 760), rgb: [232, 230, 226], shadow: { px: 2, dark: 0.85 } },
+          piece([500, 450], [228, 226, 222]),
+          piece([700, 560], [225, 223, 219]),
+        ],
+        [
+          [500, 450],
+          [700, 560],
+        ],
+      ],
+      [
+        'two on white paper',
+        [{ ...rect(300, 260, 900, 760), rgb: white, shadow: { px: 2, dark: 0.85 } }, piece([500, 450], DARK), piece([700, 560], [90, 130, 80])],
+        [
+          [500, 450],
+          [700, 560],
+        ],
+      ],
+    ];
+    for (const [name, things, on] of scenes) {
+      const { after } = both(cv, drawTable([...things, ...dark(beside)]));
+      expect(hits(after, [...on, ...beside]), name).toHaveLength(on.length + 5);
+      expect(wrong({ ...after, pieces: counted(after) }, [...on, ...beside]), name).toEqual([]);
+    }
+  }, 30_000);
+
+  it('a printed puzzle piece alone on a lid is no piece, and close lettering isn’t either (M10 part 7)', async () => {
+    const cv = await getCv();
+    const lid: Thing = { ...rect(300, 260, 900, 760), rgb: [232, 230, 226], rim: { px: 2, dark: 0.75 }, shadow: { px: 5, dark: 0.6 } };
+    const beside = row(5, 160, 1000, 300);
+    const symbol: Thing = { ...pieceShape([600, 500], 38), rgb: [100, 118, 172] };
+    // Strokes so close together that the first look takes them for one shape, with a third of its inside in the lid's colour.
+    const strokes: Thing = { ...pieceShape([600, 500], 40), rgb: (x, y) => (x % 13 < 4.5 || y % 13 < 4.5 ? [60, 60, 70] : [232, 230, 226]) };
+    for (const [name, print] of [
+      ['a shape', symbol],
+      ['lettering', strokes],
+    ] as Array<[string, Thing]>) {
+      const { before, after } = both(cv, drawTable([lid, print, ...dark(beside)]));
+      expect(hits(before, [[600, 500]]), name).toHaveLength(1);
+      expect(counted(after), name).toHaveLength(5);
+      expect(hits(after, beside, true), name).toHaveLength(5);
+    }
+  });
+
+  it('nor is a printed one as big as two or three pieces, or one on the side of a box with letters on its front (M10 part 7)', async () => {
+    const cv = await getCv();
+    const beside = row(5, 160, 1080, 300);
+    const white: Rgb = [232, 230, 226];
+    const lid = (rgb: Rgb): Thing => ({ ...rect(300, 260, 1000, 800), rgb, rim: { px: 2, dark: 0.75 }, shadow: { px: 5, dark: 0.6 } });
+    const letters = [520, 650, 780].map((x) => letter(x, 330));
+    for (const [name, print] of [
+      ['a big one', [lid(white), { ...pieceShape([600, 520], 56), rgb: DARK }]],
+      // The side is a plain thing of its own there.
+      ['one on the side', [lid([214, 200, 206]), { ...rect(460, 260, 1000, 800), rgb: white }, ...letters, { ...pieceShape([375, 520], 38), rgb: DARK }]],
+    ] as Array<[string, Thing[]]>) {
+      const { after } = both(cv, drawTable([...print, ...dark(beside)]));
+      expect(hits(after, beside, true), name).toHaveLength(5);
+      expect(after.pieces, name).toHaveLength(5);
+    }
+  });
+
+  it('nor is a printed one that the photo’s edge cuts off; a real one on the table still shows there (M10 part 7)', async () => {
+    const cv = await getCv();
+    const lid: Thing = { ...rect(1100, 420, 1608, 900), rgb: [232, 230, 226], rim: { px: 2, dark: 0.75 }, shadow: { px: 5, dark: 0.6 } };
+    // (With a dark line round it, like a cut edge.)
+    const symbol: Thing = { ...pieceShape([1550, 660], 38), rgb: DARK, rim: { px: 3, dark: 0.5 } };
+    const beside = row(5, 160, 1080, 260);
+    const { before, after } = both(cv, drawTable([lid, symbol, ...dark([[1585, 250], ...beside])]));
+    const cutOff = (r: FindResult) =>
+      r.pieces
+        .filter((p) => p.flags.cut)
+        .map((p) => (measure(p.outlineImg).y > 420 ? 'printed' : 'real'))
+        .sort();
+    expect(cutOff(before)).toEqual(['printed', 'real']);
+    expect(cutOff(after)).toEqual(['real']);
+    expect(hits(after, beside, true)).toHaveLength(5);
+  });
+
+  it('a box across the photo leaves the table on both sides, whatever the light there (M10 part 7)', async () => {
+    const cv = await getCv();
+    const at = [...row(5, 130, 140, 0, 220), ...row(5, 380, 140, 0, 220), ...row(5, 1120, 140, 0, 220), ...row(5, 1380, 140, 0, 220)];
+    const box = puzzleBox(560, -300, 1000, 1300).filter((t) => t.box[2] <= 1008);
+    // A lamp on the right: brighter there, and up to an eighth warmer.
+    for (const warm of [0, 0.06, 0.12]) {
+      const things = [...box, ...at.map((p, i) => piece(p, MIXED[i % 5]!))];
+      const { after } = both(cv, drawTable(things, { light: (x) => [1 + (0.67 * warm * x) / 1600, 1, 1 - (0.33 * warm * x) / 1600] }));
+      expect(hits(after, at, true), `${warm}`).toHaveLength(20);
+      expect(counted(after), `${warm}`).toHaveLength(20);
+      // The box ends at its sides.
+      for (const g of areas(after))
+        for (let i = 0; i < g.outlineImg.length; i += 2) expect(g.outlineImg[i]! > 540 && g.outlineImg[i]! < 1020, `${warm}`).toBe(true);
+    }
   });
 
   it('counts touching pieces in a tray with single ones beside them', async () => {

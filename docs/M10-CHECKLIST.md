@@ -6,9 +6,30 @@ The steps for the newest part are also inside the app: tap the round **🧪** bu
 
 1. On Wi-Fi, open the app and leave it open for about 15 seconds. When the banner **"A new version of Puzzle Lens is ready"** shows, tap **Reload**.
 2. No banner? Close the app completely (swipe it up and away), open it again and wait again.
-3. Tap **🧪**: the page must start with **"M10, part 6"**. If it doesn't, send me a screenshot of **Settings** (the version is there).
+3. Tap **🧪**: the page must start with **"M10, part 7"**. If it doesn't, send me a screenshot of **Settings** (the version is there).
 
 (Parts 1 to 4 reached your iPhone together on 2026-12-22: until then one small file was missing on the website, my mistake.)
+
+## Part 7: the puzzle's box is left out
+
+**New:** when the puzzle's box is in the photo, nothing printed on it counts as a piece any more. The box is one thing, with its sides, its letters and its picture, and **See photo** shows one small ✕ ("Not a piece") on it. (Its picture can still have a green line round it, as before.) Your real pieces still count when they lean on the box, lie in its shadow, or lie on a sheet of paper.
+
+**Why:** on your 11 skyline photos 11 of the 13 false pieces were on the box, above all the small puzzle piece printed beside "1000". And they came back with every new photo.
+
+**How:** the app looks for big smooth areas in another colour than the table (the white front of the box), and then takes in what belongs to them: the sides, the letters, the picture, also a printed sky that has almost the table's colour. An outline on such a thing is a real piece only when it has the thin dark line that a cut edge has along at least a tenth of it. 97 % of your pieces have that line; the printed piece never does.
+
+**Measured on your photos:** false pieces 13 → 2 on the 11 skyline photos (left: the coin, and a bright patch of table). On the lists after 28 later photos of the same tables, 72 → 28 entries that are no pieces. No real piece lost: 1,307 of 1,316 outlined one by one, as before.
+
+Tap **Whole table** above the big button before every photo here (after the first photo the app changes to Close-ups by itself).
+
+1. In a puzzle with nothing scanned yet, spread about 30 pieces a little apart and count them. Lay the closed box beside them, picture up, so that the small printed puzzle piece beside "1000" is in the photo. Lean **2 of the pieces** against the side of the box. Take one photo from straight above.
+2. Does the card say as many pieces as you counted, or one more or less?
+3. **See photo**: is there no piece outline on the box, only one small ✕? Do the 2 pieces that lean on it have an outline of their own?
+4. Leave everything where it is, hold the phone a hand's width further to one side, and take another photo. Does the card say nothing about new pieces?
+5. Lay a sheet of **white paper** on the table, put **5 more pieces** on it and take another photo. Does the card say **"5 new"**?
+6. Send a screenshot of any outline on the box, and of any real piece on or near the box that has none.
+
+**Still to do:** a coin can still count as a piece. Pieces that lie on the box's print, or in a heap in its lower part, are often missed (as before).
 
 ## Part 6: two arrows only where pieces touch
 
@@ -29,7 +50,7 @@ Tap **Whole table** above the big button before every photo here (after the firs
 5. Push about 8 pieces into a tight heap and take another photo. Now two arrows are right there. Spread the heap apart and take one more: are the arrows gone, and is the number of pieces at the top of the **Table** tab right again, or within one or two of it?
 6. Send a screenshot of any two arrows where nothing touches, and of any touching pieces that share one outline without arrows.
 
-**Still to do:** a new piece that looks much like one that left the table is sometimes taken for that one (the number of pieces is right all the same). Some groups can't be cut into whole pieces yet (four pieces on IMG_9379). Print and edges of the box are still taken for a piece now and then.
+**Still to do:** a new piece that looks much like one that left the table is sometimes taken for that one (the number of pieces is right all the same). Some groups can't be cut into whole pieces yet (four pieces on IMG_9379).
 
 ## Part 5: fewer yellow "?" marks
 

@@ -43,7 +43,19 @@ import { cvGuard, type Cv } from './loadCv';
 import { withScope, type CvScope } from './scope';
 import { readShape, READ_OK } from './shapeRead';
 import { checkMaps, doubtfulOutlines, emptySpots, type CheckMaps } from './outlineCheck';
-import { closedAreas, markBuilt, near, pieceSurfaces, plainThings, smoothTable, softShare, SURF, tableFlow, type SmoothTable } from './surfaces';
+import {
+  closedAreas,
+  markBuilt,
+  near,
+  pieceSurfaces,
+  plainThings,
+  smoothTable,
+  softShare,
+  SURF,
+  tableFlow,
+  type PlainThings,
+  type SmoothTable,
+} from './surfaces';
 import type { PixelBuffer } from './frameAnalyser';
 import {
   DETECT_PX_PER_MM,
@@ -118,6 +130,8 @@ export interface FoundRegion {
   outlineMm: number[];
   /** Area inside the outer outline (mm²). */
   areaMm2: number;
+  /** Only a part of a box, whose own outline is another region (its side, a letter on it): nothing to show. */
+  part?: true;
 }
 
 export interface FindResult {
@@ -468,16 +482,37 @@ export const SEG = {
    */
   softAreaTable: 0.05,
   /**
-   * Print on a plain thing (a box): an outline is on it when `thingShare` of a ring `thingRing` px outside it is. With at least
+   * Print on a plain thing (a box): an outline is on it when `thingShare` of a ring `thingRing` px outside it is, and `thingArea` of its
+   * inside lies in the thing's outline (print on the owner's boxes: 105 of 108 all of it; a piece that leans on one: next to nothing). With at least
    * `trayMin` clean outlines, and `trayShare` of all single ones on it, it is a tray or lid with pieces in it: 92 % of real pieces
    * read cleanly, 2 or 3 of 6 to 8 outlines on the front of the owner's box do. Longer than `thingLong` × its width and bigger
-   * than a piece, an outline is taken for two touching pieces (2.2–2.3 for a pair, up to 1.6 for a piece).
+   * than a piece, an outline is taken for two touching pieces (2.2–2.3 for a pair, up to 1.6 for a piece). An object with `thingArea` of it
+   * in such a thing is a part of that; a thing with `thingJoined` of it in an area of joined pieces is a smooth part of the puzzle.
    */
   thingRing: 7,
   thingShare: 0.4,
   thingLong: 1.8,
   trayMin: 3,
   trayShare: 0.6,
+  thingArea: 0.6,
+  thingJoined: 0.8,
+  /**
+   * A clean outline on a box can be print as well (printOn). Letters are ink with the box's own colour (within `printLike`) between the
+   * strokes: it is 0.46–0.73 of the inside, whose colour ranges over 149–174 levels. A pale piece can have the colour of what it lies on, too
+   * (6 % of the owner's), but ranges over 35 at most then. And a real piece has the dark line of its cut side along a tenth of its edge at
+   * least: this share darker than the darker one of its two sides. 97 % of the owner's pieces have it (86 % of the dark ones); the puzzle
+   * piece printed on the box beside "1000" never does (0.05–0.19, from the camera's sharpening). Without that line, it is print when
+   * `printMin` others on the same box don't read as pieces, and also when it has one flat colour inside (range below `printFlat`; that
+   * symbol: 7–15) that isn't dark (`printDark`; it: 124–134) and no piece with that line lies on the same thing. (Almost half of the skyline
+   * pieces are that flat, too: only the line tells them.)
+   */
+  printLike: 14,
+  printLetters: 0.3,
+  printInk: 70,
+  printDepth: 0.22,
+  printFlat: 20,
+  printDark: 90,
+  printMin: 2,
   /** Fragments closer than this (mm) are joined when the union is at most `fragmentUnion` × the expected area. */
   fragmentGapMm: 3,
   fragmentMax: 0.85,
@@ -2553,7 +2588,26 @@ function secondLook(
   const kept = new Set(order.filter(({ p, i }) => stays(p, i)).map(({ p }) => p));
   const keep = pieces.filter((p) => kept.has(p));
   const left = regions.filter((_, i) => !lit[i] && (loose[i] || big[i] || !extra.length || shareInside(borders[i]!, w, h, isNew) < SEG.objectCovered));
-  const out: SecondLook = { pieces: withoutPrint(cv, [...keep, ...good], sizeOf, small, c.img, smooth, allowed, piecePx), regions: left };
+  // 5. A box is one object, with all that is printed on it.
+  const all = [...keep, ...good];
+  const own = all.map((p) => small(p.outlineImg));
+  const maskOf = (o: Vec2[][]) => {
+    const m = new Uint8Array(w * h);
+    fillPolygons(m, w, h, o);
+    return m;
+  };
+  const mask = maskOf(own);
+  const things = plainThings(cv, c.img, smooth, allowed, mask, piecePx, flow);
+  const out: SecondLook = { pieces: all, regions: left };
+  if (things) {
+    out.pieces = withoutPrint(all, own, mask, sizeOf, c.img, things, maskOf(things.outlines));
+    // (One that lies in an area of joined pieces is a smooth part of the puzzle there, such as its sky.)
+    const joined = maskOf(left.filter((r) => r.kind === 'assembled').map((r) => small(r.outlineImg)));
+    const boxes = things.outlines.filter((o) => shareInside(o, w, h, (p) => joined[p] === 1) < SEG.thingJoined);
+    const box = maskOf(boxes);
+    const isPart = (r: FoundRegion) => r.kind === 'object' && shareInside(small(r.outlineImg), w, h, (p) => box[p] === 1) >= SEG.thingArea;
+    out.regions = [...left.map((r): FoundRegion => (isPart(r) ? { ...r, part: true } : r)), ...boxes.map((o) => objectAt(o, f, c.geo.imgToTable))];
+  }
   if (withCheck) out.check = outlineCheck(checkMaps({ width: w, height: h, rgb: c.img.rgb, range, table, flow, allowed }, Math.sqrt(piecePx)), f);
   return out;
 }
@@ -2625,28 +2679,31 @@ function shareInside(o: Vec2[], w: number, h: number, of: (p: number) => boolean
   return k / Math.max(1, n);
 }
 
+/** An object by its outline on the small image, which is the photo shrunk by f. */
+function objectAt(o: Vec2[], f: number, imgToTable: Mat3): FoundRegion {
+  const outlineImg = o.flatMap(([x, y]) => [(x + 0.5) * f - 0.5, (y + 0.5) * f - 0.5]);
+  const outlineMm = o.flatMap(([x, y]) => applyH(imgToTable, [(x + 0.5) * f - 0.5, (y + 0.5) * f - 0.5]));
+  return { kind: 'object', outlineImg, outlineMm, areaMm2: polyAreaCentroid(outlineMm).area };
+}
+
 /**
  * Leaves out print on a plain thing (surfaces.ts plainThings), such as the letters and pictures on the puzzle's box. In a tray or
  * a box lid most single outlines read as pieces: there all of them stay. On anything else only those of the first look do that read
- * cleanly, and touching ones beside single ones that all do.
+ * cleanly and aren't print themselves (printOn), and touching ones beside single ones that all are pieces; none that is cut off.
+ * `outlines`: the pieces' on the small image, `mask` what is inside them, and `inThing` what is inside the outlines of the things: a
+ * piece that leans on a box has it, or its shadow, on one side only, but doesn't lie on it.
  */
 function withoutPrint(
-  cv: Cv,
   pieces: FoundPiece[],
+  outlines: Vec2[][],
+  mask: Uint8Array,
   sizeOf: (p: FoundPiece) => number,
-  small: (o: number[]) => Vec2[],
   img: SmallRgb,
-  smooth: SmoothTable,
-  allowed: Uint8Array,
-  piecePx: number,
+  things: PlainThings,
+  inThing: Uint8Array,
 ): FoundPiece[] {
   const { width: w, height: h } = img;
-  const mask = new Uint8Array(w * h);
-  const outlines = pieces.map((p) => small(p.outlineImg));
-  fillPolygons(mask, w, h, outlines);
-  const things = plainThings(cv, img, smooth, allowed, mask, piecePx);
-  if (!things) return pieces;
-  // The thing each outline lies on (most of a ring a little outside it), and whether it reads as a piece.
+  // The thing each outline lies on (much of a ring a little outside it), and what it looks like there.
   const on = outlines.map((o, i) => {
     const { cx, cy } = polyAreaCentroid(o.flat());
     const votes = new Map<number, number>();
@@ -2659,15 +2716,16 @@ function withoutPrint(
       const yi = Math.round(y + ((y - cy) / d) * SEG.thingRing);
       if (xi < 0 || yi < 0 || xi >= w || yi >= h || mask[yi * w + xi]) continue;
       ring++;
-      const t = things(xi, yi);
+      const t = things.at(xi, yi);
       if (!t) continue;
       hits++;
       votes.set(t, (votes.get(t) ?? 0) + 1);
       if (votes.get(t)! > (votes.get(thing) ?? 0)) thing = t;
     }
-    if (!hits || hits < SEG.thingShare * ring) return null;
+    if (!hits || hits < SEG.thingShare * ring || shareInside(o, w, h, (p) => inThing[p] === 1) < SEG.thingArea) return null;
     const rd = readShape(pieces[i]!.outlineMm);
-    return { thing, clean: !!rd && rd.quality >= READ_OK };
+    const clean = !!rd && rd.quality >= READ_OK;
+    return { thing, clean, print: clean ? printOn(img, o, mask) : 'yes' };
   });
   // Touching pieces say nothing about what they lie on. Two of them can be under the finder's own limit for `clump`.
   const single = pieces.map((p) => {
@@ -2677,11 +2735,81 @@ function withoutPrint(
   return pieces.filter((p, i) => {
     const e = on[i];
     if (!e) return true;
-    const there = on.filter((a, k) => a?.thing === e.thing && single[k]);
-    const clean = there.filter((a) => a!.clean).length;
+    const there = on.filter((a, k) => a?.thing === e.thing && single[k]).map((a) => a!);
+    const clean = there.filter((a) => a.clean).length;
     if (clean >= SEG.trayMin && clean >= SEG.trayShare * there.length) return true;
-    return !p.byEdge && (e.clean || (!single[i] && !p.flags.cut && clean > 0 && clean === there.length));
+    const others = on.filter((a, k) => a && single[k] && !a.clean && things.group(a.thing) === things.group(e.thing)).length;
+    const sure = there.some((a) => a.print === 'no');
+    const isPiece = (a: typeof e) => a.print === 'no' || (others < SEG.printMin && (a.print === 'perhaps' || (a.print === 'flat' && sure)));
+    const stays = single[i] || e.print === 'no' ? isPiece(e) : there.length > 0 && there.every(isPiece);
+    return stays && !p.byEdge && !p.flags.cut;
   });
+}
+
+/** Whether an outline on a box that reads as a piece is printed on it (SEG.printLetters …). `mask`: all outlines. */
+function printOn({ width: w, height: h, rgb }: SmallRgb, o: Vec2[], mask: Uint8Array): 'yes' | 'flat' | 'perhaps' | 'no' {
+  const b = polygonBox(o, w, h);
+  if (!b) return 'yes';
+  const light = (x: number, y: number) => {
+    const q = (y * w + x) * 3;
+    return (rgb[q]! + 2 * rgb[q + 1]! + rgb[q + 2]!) / 4;
+  };
+  /** The brightness between the pixels. */
+  const at = (px: number, py: number) => {
+    const x = Math.max(0, Math.min(w - 1.001, px));
+    const y = Math.max(0, Math.min(h - 1.001, py));
+    const u = Math.floor(x);
+    const v = Math.floor(y);
+    const top = light(u, v) * (u + 1 - x) + light(u + 1, v) * (x - u);
+    return top * (v + 1 - y) + (light(u, v + 1) * (u + 1 - x) + light(u + 1, v + 1) * (x - u)) * (y - v);
+  };
+  // Along the outline, a point every pixel.
+  const pts = o.flatMap(([x, y], i): Vec2[] => {
+    const [u, v] = o[(i + 1) % o.length]!;
+    const k = Math.max(1, Math.round(Math.hypot(u - x, v - y)));
+    return Array.from({ length: k }, (_, t) => [x + ((u - x) * t) / k, y + ((v - y) * t) / k]);
+  });
+  const n = pts.length;
+  const turn = pts.reduce((sum, [x, y], i) => sum + x * pts[(i + 1) % n]![1] - pts[(i + 1) % n]![0] * y, 0) > 0 ? 1 : -1;
+  const depth: number[] = [];
+  const around: number[][] = [[], [], []];
+  const inside = b.m.slice();
+  pts.forEach(([x, y], i) => {
+    // The way out, and the brightness on a line across the edge.
+    const [ax, ay] = pts[(i - 3 + n) % n]!;
+    const [bx, by] = pts[(i + 3) % n]!;
+    const l = turn * (Math.hypot(bx - ax, by - ay) || 1);
+    const nx = (by - ay) / l;
+    const ny = (ax - bx) / l;
+    const line = Array.from({ length: 11 }, (_, k) => at(x + (k - 5) * nx, y + (k - 5) * ny));
+    depth.push(1 - Math.min(...line) / Math.max(1, Math.min(line[0]! + line[1]!, line[9]! + line[10]!) / 2));
+    const xo = Math.round(x + 6 * nx);
+    const yo = Math.round(y + 6 * ny);
+    if (xo >= 0 && yo >= 0 && xo < w && yo < h && !mask[yo * w + xo]) for (let c = 0; c < 3; c++) around[c]!.push(rgb[(yo * w + xo) * 3 + c]!);
+    // Its inside without the edge.
+    for (let v = Math.max(0, Math.round(y) - 3 - b.y0); v <= Math.min(b.bh - 1, Math.round(y) + 3 - b.y0); v++)
+      for (let u = Math.max(0, Math.round(x) - 3 - b.x0); u <= Math.min(b.bw - 1, Math.round(x) + 3 - b.x0); u++) inside[v * b.bw + u] = 0;
+  });
+  const quantile = (v: number[], q: number) => v.sort((p, r) => p - r)[Math.floor(q * v.length)] ?? 0;
+  const box = around.map((v) => quantile(v, 0.5));
+  const own: number[][] = [[], [], []];
+  let like = 0;
+  for (let q = 0; q < inside.length; q++) {
+    if (!inside[q]) continue;
+    const p = ((b.y0 + Math.floor(q / b.bw)) * w + b.x0 + (q % b.bw)) * 3;
+    let far = 0;
+    for (let c = 0; c < 3; c++) {
+      own[c]!.push(rgb[p + c]!);
+      far = Math.max(far, Math.abs(rgb[p + c]! - box[c]!));
+    }
+    if (far <= SEG.printLike) like++;
+  }
+  const spread = Math.max(...own.map((v) => quantile(v, 0.9) - quantile(v, 0.1)));
+  if (!own[0]!.length || (like >= SEG.printLetters * own[0]!.length && spread >= SEG.printInk)) return 'yes';
+  if (quantile(depth, 0.9) >= SEG.printDepth) return 'no';
+  const [r, g, bl] = own.map((v) => quantile(v, 0.5));
+  const dark = (r! + 2 * g! + bl!) / 4 < SEG.printDark;
+  return !dark && spread < SEG.printFlat ? 'flat' : 'perhaps';
 }
 
 /**

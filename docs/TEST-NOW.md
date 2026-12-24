@@ -1,4 +1,8 @@
-# M10, part 6: two arrows only where pieces touch (and M10 parts 1–5, M9 parts 1–6, M8 parts 1, 3 and 4, M7, M6, M5, still to check)
+# M10, part 7: the puzzle's box is left out (and M10 parts 1–6, M9 parts 1–6, M8 parts 1, 3 and 4, M7, M6, M5, still to check)
+
+**New in M10 part 7:** the app **leaves out the puzzle's box**. Until now it counted some of the box's print as pieces when the box was in the photo: above all the small puzzle piece printed beside "1000", but also letters, a cloud in the picture and the print on the sides. On your 11 skyline photos 11 of the 13 false pieces were on the box; now **none is**. (The other two are still there: the coin on one photo, and a bright patch of table between two pieces.) A box is now one thing for the app, with its sides and its picture, and **See photo** shows one small ✕ ("Not a piece") on it. (Its picture can still have a green line round it, as before.) So you can leave the box on the table.
+
+**Your real pieces still count,** also when they lean on the box, lie in its shadow, or lie on a sheet of white paper. The app tells them from print by the thin dark line that every cut edge has: 97 % of your pieces have it, the printed piece never does. I counted again on all 11 photos: none of your pieces was lost. A photo with a box in it takes about 0.1 seconds longer to read (measured on the Mac).
 
 **New in M10 part 6:** a dashed outline with **two arrows** now means that pieces really touch there and the app can't tell them apart. Until now most of these marks were wrong. Of the 25 on your 11 skyline photos only 5 were on touching pieces; the others were on single pieces, on the box and at the photo's edge. Now **1 mark is left, on four pieces that do touch**. I counted by hand again: outlined one by one **1,293 → 1,307 of 1,316** pieces, and none was lost.
 
@@ -60,6 +64,15 @@ These steps are for version **{version}** (Settings shows the version).
 1. If a banner says a new version is ready, tap **Reload** first, then open this 🧪 Test tab again.
 2. Lay your leftover pieces on the table, then open *The Kiss* → **Scan pieces** → take an **overview photo** (the live view compares the camera with your newest scan photo, so the pieces must still lie where they were photographed). The pieces under **Pieces** should show their spots among your holes, as in M4.
 
+## M10 part 7: the puzzle's box is left out
+**Tap "Whole table" above the big button before every photo here:** after the first photo the app changes to Close-ups by itself.
+1. Take a puzzle with nothing scanned yet (or make a new one). Spread about 30 pieces on your table, a little apart, and count them. Lay the closed box beside them with the picture up, so that the small printed puzzle piece beside **"1000"** will be in the photo. Lean **2 of the pieces** against the side of the box.
+2. Tap the **camera button**, then **Whole table**, and take one photo from straight above. Does the card say as many pieces as you counted, or one more or less?
+3. Tap **See photo** and zoom in on the box. Is there **no piece outline** on its print, only one small ✕? Do the 2 pieces that lean on the box have an outline of their own?
+4. Tap **Done**, then **Take another**, then **Whole table**. Leave everything where it is, hold the phone a hand's width further to one side, and take a second photo. Does the card say nothing about new pieces?
+5. Lay a sheet of **white paper** on the table and put **5 more pieces** on it, a little apart. Take another photo. Does the card say **"5 new"**?
+6. Send me a screenshot of any outline on the box, and of any real piece on or near the box that has none.
+
 ## M10 part 6: two arrows only where pieces touch
 **Tap "Whole table" above the big button before every photo here:** after the first photo the app changes to Close-ups by itself.
 1. Take a puzzle with nothing scanned yet (or make a new one). Spread about 40 skyline pieces on your cream table, a little apart. Then push **3 pairs** together so that they just touch. Lay the box so that only a corner of it is in the photo.
@@ -87,7 +100,7 @@ These steps replace the ones for parts 2 and 3.
 1. Spread about 50 pieces of the skyline puzzle on your cream table, a little apart, **with plenty of white and pinkish sky pieces**. Put a few **in the shiny spot** your lamp makes, and a few **in a soft shadow** (the edge of your own shadow, for example). Lay the puzzle box next to them.
 2. Take one photo from straight above. The card says **"Found about N pieces"**. Is N the number you laid out, or within one or two of it?
 3. Tap **See photo**. Every piece should have an outline of its own. The bare table, the shiny spot and the shadows should have **none**.
-4. Look at the box in the same photo. Its print should have almost no outlines (one or two can still be there). If you put some pieces **in the box's lid**, most of them should have outlines.
+4. Look at the box in the same photo. Its print should have no outlines. If you put some pieces **in the box's lid**, most of them should have outlines.
 5. Take a photo of **sky pieces only** (10 or more white and pinkish ones, nothing dark on the table). Is N right there too?
 6. Take a photo of some *The Kiss* pieces too. Are they found as well as before?
 7. Send me a screenshot of any piece without an outline, or any outline without a piece.
