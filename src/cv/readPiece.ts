@@ -6,9 +6,10 @@
 import { extractPatch, type PiecePatch } from './placement';
 import { readShape, READ_OK } from './shapeRead';
 import { pieceFingerprint } from './fingerprint';
+import { pieceRim } from './holeShape';
 import type { PixelBuffer } from './frameAnalyser';
 import { isWrong } from '../project/pieceFlags';
-import type { PieceFlags, Vec2 } from '../project/types';
+import type { PieceFlags, Rim, Vec2 } from '../project/types';
 
 /**
  * A side of a piece cut from touching ones lies on the cut when a point of its chord (at 0.3, 0.5,
@@ -25,6 +26,8 @@ export interface PieceRead {
   sides: string;
   sideConf: number[];
   fp: number[] | null;
+  /** Its outline side by side, as the patch lies: to compare with the rims of the empty spots. None when the outline isn't all its own, or has a "?". */
+  rim?: Rim | null;
 }
 
 /**
@@ -78,5 +81,11 @@ export function readPiece(photo: PixelBuffer, piece: { outlineImg: number[]; fla
     sides: rd.sides.map((sd) => (sd.kind === 'unsure' ? 'u' : sd.kind[0])).join(''),
     sideConf: rd.sides.map((sd) => Math.round(sd.conf * 100) / 100),
     fp: pieceFingerprint(patch),
+    rim: isWrong(piece.flags)
+      ? null
+      : pieceRim(
+          piece.outlineImg.map((v) => v / pxPerMm),
+          rd.corners,
+        ),
   };
 }

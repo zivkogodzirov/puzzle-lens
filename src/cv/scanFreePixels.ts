@@ -6,7 +6,7 @@
  */
 import type { Cv } from './loadCv';
 import type { PixelBuffer } from './frameAnalyser';
-import type { FoundPiece, FoundRegion } from './pieceFinder';
+import { DEFAULT_PITCH_MM, type FoundPiece, type FoundRegion } from './pieceFinder';
 import { alignToSeams, puzzleQuad, readAssembledGrid, SEAM_OK, type AssembledGrid } from './assembledGrid';
 import { linesBeyond, onPuzzle } from './onPuzzle';
 import { puzzleByNet } from './puzzleNet';
@@ -22,6 +22,7 @@ import {
   type PrePassMemo,
   type ScanMarkerlessResult,
 } from './scanMarkerless';
+import { readShape, READ_OK } from './shapeRead';
 import { localPieceArea } from './splitClumps';
 import { applyH, fitHomography } from '../geo/homography';
 import type { TableModel, Vec2 } from '../project/types';
@@ -88,6 +89,8 @@ export const NET_ROW_BEYOND = 4;
 export const SKY_OBJECTS = 25;
 /** Fewer clean single pieces (not cut, not touching others) than this: the photo can't be used. */
 export const MIN_CLEAN_PIECES = 5;
+/** Pieces found by their rims alone are proof of a photo's scale when so many, and this share of all, are as big as half of them are, within this. */
+export const RIMS_ALIKE = { pieces: 8, share: 0.75, within: 0.25 };
 /**
  * A scale hint this close to the nominal starting scale is not retried without it: the scan would
  * start from almost the same place (the same 10 % the scale checks use to decide whether detecting
@@ -105,9 +108,26 @@ const tooFew = (r: ScanMarkerlessResult, pieces = r.pieces) =>
     r,
     pieces.filter((p) => !p.rimOnly),
   ) < MIN_CLEAN_PIECES;
-const unusable = (r: ScanMarkerlessResult) => tooFew(r);
+// Unless they are many, and nearly all of one size: at a wrong scale they are bits of all sizes (M10 part 12: 15 white pieces in a box lid, IMG_9440).
+const byRims = (pieces: FoundPiece[]): boolean => {
+  const areas = pieces
+    .filter((p) => !p.flags.cut && !p.flags.clump && !p.byEdge)
+    .map((p) => p.areaMm2)
+    .sort((a, b) => a - b);
+  const usual = areas[areas.length >> 1] ?? 0;
+  const alike = areas.filter((a) => Math.abs(a / usual - 1) <= RIMS_ALIKE.within).length;
+  return alike >= RIMS_ALIKE.pieces && alike >= RIMS_ALIKE.share * areas.length;
+};
+/** How many of the single pieces read as one, by their corners and sides. */
+const reads = (r: ScanMarkerlessResult) => r.pieces.filter((p) => !p.flags.cut && !p.flags.clump && (readShape(p.outlineMm)?.quality ?? 0) >= READ_OK).length;
+/** Many single pieces, but hardly any that reads as one (on the owner's photos of loose pieces half of them do at least, mostly nine in ten). */
+const unread = (r: ScanMarkerlessResult) => clean(r) >= MIN_CLEAN_PIECES && reads(r) < 0.2 * clean(r);
+const unusable = (r: ScanMarkerlessResult) => tooFew(r) && !byRims(r.pieces);
 /** Too few clean single pieces at the scale the scan settled on, whether it was placed or not. */
-const spoiled = (r: ScanMarkerlessResult) => tooFew(r, r.registered ? r.pieces : (r.unplaced ?? []));
+const spoiled = (r: ScanMarkerlessResult) => {
+  const pieces = r.registered ? r.pieces : (r.unplaced ?? []);
+  return tooFew(r, pieces) && !byRims(pieces);
+};
 
 export function scanFreePixels(cv: Cv, rgba: PixelBuffer, opts: FreePixelsOptions): FreePixelsResult {
   const base = { catalog: opts.catalog, pitchMm: opts.pitchMm, zoom: opts.zoom, kind: opts.kind, table: opts.table };
@@ -157,10 +177,16 @@ export function scanFreePixels(cv: Cv, rgba: PixelBuffer, opts: FreePixelsOption
   // Only when it found too few single pieces to measure a scale (a wrong zoom guess); a photo
   // that was measured but didn't match is not retried (that would only double the time).
   // (Nor when its scale was only a guess on a rough table, M10 part 9: at a wrong one there are outlines by their rims, too.)
-  if (!finished && (unusable(r) || r.guessed)) {
+  // (Nor when hardly any of its pieces reads as one: its scale was measured from bits, M10 part 12.)
+  if (!finished && (unusable(r) || r.guessed || unread(r))) {
     const other = scanMarkerless(cv, rgba, { ...base, zoom: opts.zoom >= 1.5 ? 1 : 2 });
     // A measured scale is better than a guess. Else the one with more pieces: in a heap or a lid they are found by their rims only.
-    const better = r.guessed ? !other.guessed || unusable(r) : clean(other) > clean(r);
+    // (Of two guesses the one with more that reads as pieces: at a wrong scale there are only bits, M10 part 12.)
+    const better = r.guessed
+      ? !other.guessed || unusable(r) || reads(other) > reads(r)
+      : unread(r)
+        ? reads(other) >= MIN_CLEAN_PIECES
+        : clean(other) > clean(r);
     if (!unusable(other) && better) {
       r = { ...other, timings: { ...other.timings, retriedOtherZoom: 1 } };
       finished = finishedPuzzle(cv, rgba, r.regions, opts, net);
@@ -309,8 +335,8 @@ function withRowsBeyond(rgba: PixelBuffer, found: Aligned): Aligned {
 /**
  * Loose pieces beside a finished puzzle: outlines a scan would keep (not cut by the photo's edge,
  * not found only in part) whose centre lies at least LOOSE_MIN_OUTSIDE of a cell outside the
- * puzzle, at least LOOSE_MIN_AREA of a piece's top face (the cell size comes from the seams count).
- * Pieces touching each other count once. Owner's photos (2026-11-10): IMG_9280 8, IMG_9281 18,
+ * puzzle, at least LOOSE_MIN_AREA of a piece's top face (the cell size comes from the seams count), and that look like a piece at all.
+ * Pieces touching each other count once (three or more in one outline may read as no piece, and don't count then). Owner's photos (2026-11-10): IMG_9280 8, IMG_9281 18,
  * IMG_9244 14, as counted by eye; the bits of floor and shoes beside IMG_9280 (0.3–0.45 of a
  * piece) and the false "pieces" on the puzzle's own picture are left out.
  */
@@ -322,7 +348,7 @@ export function loosePiecesBeside(pieces: Array<Pick<FoundPiece, 'outlineImg' | 
   for (const p of pieces) {
     if (p.flags.cut || p.flags.part || p.outlineImg.length < 6) continue;
     if (outlineArea(p.outlineImg) < LOOSE_MIN_AREA * REAL_PIECE_AREA_SHARE * cell) continue;
-    if (outsideBy(quad, centroid(p.outlineImg)) >= LOOSE_MIN_OUTSIDE * side) n++;
+    if (outsideBy(quad, centroid(p.outlineImg)) >= LOOSE_MIN_OUTSIDE * side && !isNoPiece(p.outlineImg, side)) n++;
   }
   return n;
 }
@@ -383,6 +409,12 @@ function insideBy(poly: ReadonlyArray<readonly [number, number]>, p: [number, nu
 /** The finished puzzle's scale (photo px per mm): a cell is one piece pitch across. */
 export function gridPxPerMm(grid: Pick<AssembledGrid, 'cornersPx' | 'cols' | 'rows'>, pitchMm: number): number {
   return Math.sqrt(outlineArea(grid.cornersPx.flat()) / Math.max(1, grid.cols * grid.rows)) / pitchMm;
+}
+
+/** Doesn't look like a piece in the least: a coin, a box of matches, a box's corner (IMG_9441, 9444). 63 loose ones on three photos do. */
+function isNoPiece(outline: number[], side: number): boolean {
+  const s = readShape(outline.map((v) => (v * DEFAULT_PITCH_MM) / side));
+  return (s?.quality ?? 0) < 0.25 && (s?.fit ?? 0) < 0.1;
 }
 
 /** A loose piece's centre lies at least this many cells outside the puzzle (an edge piece of the puzzle sits on its border). */

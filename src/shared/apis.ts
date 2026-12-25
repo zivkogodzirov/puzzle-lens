@@ -4,7 +4,7 @@
  */
 import type { ColourMatch, Placement } from '../cv/placement';
 import type { CvBenchResult, PhotoStats, TrackerFrameResult, TrackerStatus, TwoXResult, WorkerInitInfo, WorkerMemory } from './types';
-import type { MarkerMap, Mat3 } from '../project/types';
+import type { MarkerMap, Mat3, Rim } from '../project/types';
 import type { RectifyBoxResult } from '../cv/rectify';
 import type { TableSetupResult } from '../cv/tableSetup';
 import type { ScanPhotoResult } from '../cv/scanPhoto';
@@ -52,6 +52,8 @@ export interface PatchForCatalog {
   /** Each side's shape ('t' knob out, 'b' knob in, 'f' flat, 'u' not sure) and how sure (0–1). */
   sides: string;
   sideConf: number[];
+  /** Its outline side by side, to compare with the rims of the empty spots (src/cv/holeShape.ts). */
+  rim?: Rim | null;
   /** The table's colour (sRGB 0–255) right around the piece in this photo, or null (colour groups, M4). */
   light?: number[] | null;
   /** Its printed picture as a small colour grid (src/cv/fingerprint.ts), for re-identification (M5 part 3). */
@@ -65,6 +67,8 @@ export interface OpenSpotsInput {
   gaps: Array<[number, number]>;
   /** Each gap's sides (top, right, bottom, left in the photo), when read. */
   gapSides?: string[];
+  /** Each gap's rim, side by side, when read (src/cv/holeShape.ts). */
+  gapRims?: Rim[];
   thumb: Blob;
 }
 
@@ -74,6 +78,9 @@ export interface PieceToPlace {
   rgba: Uint8Array;
   flats: boolean[];
   sure: boolean;
+  /** Its sides and its outline side by side, when read: compared with the rims of the empty spots. */
+  sides?: string;
+  rim?: Rim | null;
 }
 
 /** A finished (or nearly finished) puzzle seen in an overview: its rows × columns and gaps. */
@@ -90,6 +97,8 @@ export interface FinishedCheck {
   gaps: Array<[number, number]>;
   /** Each gap's sides as read from the hole's outline (AssembledGrid.gapSides). */
   gapSides: string[];
+  /** Each gap's rim, side by side (AssembledGrid.gapRims). */
+  gapRims?: Rim[];
   /** Spots that look like the table and like the piece beside them (a plain sky): the app can't tell if a piece is missing there. */
   unsure?: number;
   /** Their centres in preview px. */

@@ -13,6 +13,7 @@ import type { Cv } from '../../src/cv/loadCv';
 import type { FoundPiece, FoundRegion, KnownPuzzle } from '../../src/cv/pieceFinder';
 import type { ScanMarkerlessOptions, ScanMarkerlessResult } from '../../src/cv/scanMarkerless';
 import type { TableModel } from '../../src/project/types';
+import { cutPiece } from '../helpers/drawnTable';
 
 type FindAt = { pxPerMm: number; zoom: number; table: TableModel | null; pieceAreaMm2: number; puzzle?: KnownPuzzle };
 type Corners = Array<[number, number]>;
@@ -83,8 +84,13 @@ function square(cx: number, cy: number, side: number): number[] {
   const h = side / 2;
   return [cx - h, cy - h, cx + h, cy - h, cx + h, cy + h, cx - h, cy + h];
 }
+/** A piece's outline, knobs and all, as big as a square of this side, its middle at a place. */
+const CUT = cutPiece(11, [0, 0], 0, [0, 0, 0]).o;
+const CUT_AREA = Math.abs(CUT.reduce((n, v, i) => (i % 2 ? n : n + v * CUT[(i + 3) % CUT.length]! - CUT[(i + 2) % CUT.length]! * CUT[i + 1]!), 0)) / 2;
+const knobbed = (cx: number, cy: number, side: number): number[] => CUT.map((v, i) => (i % 2 ? cy : cx) + (v * side) / Math.sqrt(CUT_AREA));
+
 function piece(flags: FoundPiece['flags'] = {}, at: [number, number] = [500, 500], side = 80): FoundPiece {
-  const outlineImg = square(at[0], at[1], side);
+  const outlineImg = knobbed(at[0], at[1], side);
   return {
     outlineImg,
     outlineMm: outlineImg,
@@ -144,6 +150,7 @@ const GRID: AssembledGrid = {
   gaps: [],
   gapsPx: [],
   gapSides: [],
+  gapRims: [],
   sameLight: 0,
   unsure: 0,
   unsurePx: [],
@@ -172,6 +179,67 @@ beforeEach(() => {
   mocks.on = () => 'on the print';
   mocks.filled = false;
   mocks.beyond = {};
+});
+
+describe('a photo of pieces found by their rims alone (M10 part 12: white pieces in a box lid, the phone held closer)', () => {
+  /** So many, as big as each other but for some. */
+  const rims = (n: number, odd: number, tag: string) => (): ScanMarkerlessResult => ({
+    ...result({ tag }),
+    pieces: Array.from({ length: n + odd }, (_, i): FoundPiece => ({
+      ...piece({}, [500, 500], i < n ? 80 + (i % 5) : 20 + 9 * (i - n)),
+      byRim: true,
+      rimOnly: true,
+    })),
+  });
+
+  it('is read at the other zoom’s scale when there are many of one size', () => {
+    mocks.scan = [() => result({ clean: 0, clumps: 3, tag: 'far' }), rims(15, 1, 'close')];
+    const { r } = scanFreePixels(cv, rgba, base);
+    expect(mocks.calls.map((o) => o.zoom)).toEqual([1, 2]);
+    expect(tags(r)).toEqual(['tag.close']);
+    // …and then not once more.
+    mocks.scan = [rims(15, 1, 'close')];
+    mocks.calls = [];
+    expect(tags(scanFreePixels(cv, rgba, { ...base, scaleHint: stale }).r)).toEqual(['tag.close']);
+    expect(mocks.calls).toHaveLength(1);
+  });
+
+  it('…and of two guesses the one whose outlines read as pieces: at the wrong scale there are only bits', () => {
+    const bits = (): ScanMarkerlessResult => ({
+      ...result({ tag: 'far' }),
+      guessed: true,
+      pieces: Array.from({ length: 9 }, (_, i): FoundPiece => {
+        const outlineImg = [500, 500, 520 + 9 * i, 505, 512, 530 + 4 * i];
+        return { ...piece(), outlineImg, outlineMm: outlineImg, areaMm2: 40 + 30 * i };
+      }),
+    });
+    mocks.scan = [bits, () => ({ ...rims(15, 0, 'close')(), guessed: true })];
+    expect(tags(scanFreePixels(cv, rgba, base).r)).toEqual(['tag.close']);
+    // The photo's own scale missed two that lay in a shadow, the other one didn't. (As many of them: the first one stays.)
+    mocks.scan = [() => ({ ...rims(13, 0, 'far')(), guessed: true }), () => ({ ...rims(15, 0, 'close')(), guessed: true })];
+    expect(tags(scanFreePixels(cv, rgba, base).r)).toEqual(['tag.close']);
+    mocks.scan = [() => ({ ...rims(13, 0, 'far')(), guessed: true }), () => ({ ...rims(13, 0, 'close')(), guessed: true })];
+    expect(tags(scanFreePixels(cv, rgba, base).r)).toEqual(['tag.far']);
+  });
+
+  it('a scale measured from bits, none of which reads as a piece: the other zoom is tried, and taken when its outlines do', () => {
+    const outlineImg = [500, 500, 520, 505, 512, 530];
+    const bits = (): ScanMarkerlessResult => ({
+      ...result({ tag: 'bits' }),
+      pieces: Array.from({ length: 19 }, (_, i): FoundPiece => ({ ...piece(), outlineImg, outlineMm: outlineImg, areaMm2: 200 + i })),
+    });
+    mocks.scan = [bits, () => ({ ...rims(13, 0, 'close')(), guessed: true })];
+    expect(tags(scanFreePixels(cv, rgba, base).r)).toEqual(['tag.close']);
+    mocks.scan = [bits, () => ({ ...rims(4, 0, 'close')(), guessed: true })];
+    expect(tags(scanFreePixels(cv, rgba, base).r)).toEqual(['tag.bits']);
+  });
+
+  it('not when they are few, or of all sizes, as bits of bigger things are', () => {
+    for (const other of [rims(7, 0, 'close'), rims(8, 6, 'close')]) {
+      mocks.scan = [() => result({ clean: 2, tag: 'far' }), other];
+      expect(tags(scanFreePixels(cv, rgba, base).r)).toEqual(['tag.far']);
+    }
+  });
 });
 
 describe('scanning again without a stale scale hint', () => {
@@ -220,18 +288,21 @@ describe('scanning again without a stale scale hint', () => {
     };
 
   it('nor do those found by their rims alone (M10 part 9)', () => {
-    mocks.scan = [byRims(1, 9, 'hinted'), () => result({ clean: 27, tag: 'plain' })];
+    mocks.scan = [byRims(1, 5, 'hinted'), () => result({ clean: 27, tag: 'plain' })];
     const { r } = scanFreePixels(cv, rgba, { ...base, scaleHint: stale });
     expect(mocks.calls.map((o) => o.ppmHint ?? null)).toEqual([10.5, null]);
     expect(tags(r)).toEqual(['tag.plain']);
   });
 
-  it('a photo of a heap or a full lid, its pieces found by their rims: the other zoom is tried, and taken only with more pieces', () => {
-    mocks.scan = [byRims(2, 20, 'lid'), () => result({ clean: 7, tag: 'other' })];
+  it('a photo of a heap or a full lid, its pieces found by their rims: the other zoom is tried when they are few, and taken only with more pieces', () => {
+    mocks.scan = [byRims(2, 5, 'lid'), () => result({ clean: 6, tag: 'other' })];
     const kept = scanFreePixels(cv, rgba, base).r;
     expect(mocks.calls.map((o) => o.zoom)).toEqual([1, 2]);
     expect(tags(kept)).toEqual(['tag.lid']);
     expect(kept.timings.retriedOtherZoom).toBeUndefined();
+    // Many of one size are proof enough (M10 part 12).
+    mocks.scan = [byRims(2, 20, 'lid')];
+    expect(tags(scanFreePixels(cv, rgba, base).r)).toEqual(['tag.lid']);
     mocks.scan = [byRims(2, 3, 'lid'), () => result({ clean: 7, tag: 'other' })];
     expect(tags(scanFreePixels(cv, rgba, base).r)).toEqual(['tag.other']);
   });
@@ -242,9 +313,11 @@ describe('scanning again without a stale scale hint', () => {
     expect(mocks.calls.map((o) => o.zoom)).toEqual([1, 2]);
     expect(tags(r)).toEqual(['tag.measured']);
     expect(r.timings.retriedOtherZoom).toBe(1);
-    // Two guesses: the first one stays.
-    mocks.scan = [byRims(18, 0, 'guess', true), byRims(30, 0, 'guess too', true)];
+    // Two guesses: the one with more pieces, the first when both have as many.
+    mocks.scan = [byRims(18, 0, 'guess', true), byRims(18, 0, 'guess too', true)];
     expect(tags(scanFreePixels(cv, rgba, base).r)).toEqual(['tag.guess']);
+    mocks.scan = [byRims(18, 0, 'guess', true), byRims(30, 0, 'guess too', true)];
+    expect(tags(scanFreePixels(cv, rgba, base).r)).toEqual(['tag.guess too']);
   });
 
   it('…unless the scale was measured from them: a photo of pale pieces only is not scanned again', () => {
@@ -487,6 +560,14 @@ describe('loose pieces beside a finished puzzle', () => {
     const turned = { ...grid, cornersPx: [...grid.cornersPx].reverse() };
     expect(loosePiecesBeside([piece({}, [3850, 500], side), piece({}, [2000, 1500], side)], turned)).toBe(1);
     expect(loosePiecesBeside([], grid)).toBe(0);
+  });
+
+  it('but no coin, matchbox or corner of a box: they have nothing of a piece (M10 part 12)', () => {
+    const coin = Array.from({ length: 60 }, (_, i) => [3850 + 45 * Math.cos((i * Math.PI) / 30), 700 + 45 * Math.sin((i * Math.PI) / 30)]).flat();
+    const corner = [3800, 1000, 3920, 1010, 3815, 1130];
+    const strip = [3790, 1500, 3830, 1500, 3830, 1760, 3790, 1760];
+    for (const outlineImg of [coin, corner, strip]) expect(loosePiecesBeside([{ outlineImg, flags: {} }], grid)).toBe(0);
+    expect(loosePiecesBeside([piece({}, [3850, 500], side)], grid)).toBe(1);
   });
 
   it('counts the pieces lying on the puzzle, at least a cell in from its edge (review 2026-11-11)', () => {

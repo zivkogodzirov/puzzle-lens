@@ -22,7 +22,7 @@
  * new batch is read as a new piece.
  */
 import { isRight, isWrong, piecesIn } from './pieceFlags';
-import type { PieceFlags, PiecePatchInfo, PieceRow, Vec2 } from './types';
+import type { PieceFlags, PiecePatchInfo, PieceRow, Rim, Vec2 } from './types';
 import { fingerprintDistance } from '../cv/fingerprint';
 import { inPoly, outlineOverlap, polyArea, restIn } from '../geo/outlines';
 
@@ -38,7 +38,16 @@ export interface FoundForCatalog {
   flags: PieceFlags;
   thumb?: Blob | null;
   /** The piece straightened for box placement (M4). */
-  patch?: { blob: Blob; flats: boolean[]; sure: boolean; sides?: string; sideConf?: number[]; light?: number[] | null; fp?: number[] | null } | null;
+  patch?: {
+    blob: Blob;
+    flats: boolean[];
+    sure: boolean;
+    sides?: string;
+    sideConf?: number[];
+    light?: number[] | null;
+    fp?: number[] | null;
+    rim?: Rim | null;
+  } | null;
 }
 
 export interface MergePlan {
@@ -313,6 +322,7 @@ export function planMerge(
     }
     if (f.patch.light?.length === 3) info.light = f.patch.light as [number, number, number];
     if (f.patch.fp?.length) info.fp = f.patch.fp;
+    if (f.patch.rim) info.rim = f.patch.rim;
     return info;
   };
   let skipped = 0;
@@ -488,7 +498,9 @@ export function planMerge(
           const { weak: pale, ...known } = best.flags;
           next.flags = { ...known, ...(pale || f.flags.pale ? { pale: true } : {}), checked: true };
         }
-        if (!best.patch && f.patch && !f.flags.cut && !f.flags.clump) next.patch = takePatch(f, best.id, null);
+        // (A piece scanned before its rim was kept, M10 part 12, gets this photo's patch with it. Not the rim alone: it lies as its own patch does.)
+        const rimless = Boolean(best.patch && !best.patch.rim && f.patch?.rim) && !partial;
+        if ((!best.patch || rimless) && f.patch && !f.flags.cut && !f.flags.clump) next.patch = takePatch(f, best.id, best.patch);
       }
       updates.push(next);
       continue;

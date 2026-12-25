@@ -12,6 +12,8 @@
 export type Vec2 = [number, number];
 /** 3 × 3 homography, row-major. */
 export type Mat3 = number[];
+/** A hole's or a piece's rim: per side (top, right, bottom, left) its points x, y, x, y …, from the middle, x to the right, y down (src/cv/holeShape.ts). */
+export type Rim = [number[], number[], number[], number[]];
 
 export interface MarkerPlacement {
   id: number;
@@ -190,6 +192,8 @@ export interface OpenSpots {
   gaps: Array<[number, number]>;
   /** Each spot's sides as read from the hole's outline (top, right, bottom, left in the photo; see AssembledGrid.gapSides). */
   gapSides?: string[];
+  /** Each spot's rim, side by side in the same order: the holes' detailed shape (src/cv/holeShape.ts). Absent on photos read before these were kept. */
+  gapRims?: Rim[];
   /** blobs id of the puzzle straightened small (to turn the spots to match the box picture). */
   thumbBlobId: string;
   /** When the photo was read (placements are redone when this changes). */
@@ -299,6 +303,8 @@ export interface PiecePatchInfo {
   light?: [number, number, number];
   /** Its printed picture as a small colour grid, for re-identification (M5 part 3, src/cv/fingerprint.ts). */
   fp?: number[];
+  /** Its outline side by side, as the patch lies: compared with the rims of the empty spots (src/cv/holeShape.ts). Absent on pieces scanned before it was kept. */
+  rim?: Rim;
 }
 
 export type SnapKind = 'overview' | 'detail' | 'empty-table' | 'marker-map' | 'box';

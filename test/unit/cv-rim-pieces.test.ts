@@ -5,6 +5,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { SEG } from '../../src/cv/pieceFinder';
 import { rimPieces, walkRound } from '../../src/cv/rimPieces';
+import { scanFreePixels } from '../../src/cv/scanFreePixels';
 import { scanMarkerless } from '../../src/cv/scanMarkerless';
 import { cvCounters } from '../../src/cv/scope';
 import { applyH } from '../../src/geo/homography';
@@ -47,8 +48,19 @@ const BESIDE: Point[] = [
 
 type Found = { outlineImg: number[]; flags: { clump?: boolean; cut?: boolean } };
 
+/** A piece cut round (0, 0), drawn `k` times as big somewhere else. */
+function bigger(t: CutPiece, [x, y]: Point, k: number): CutPiece {
+  const [x0, y0, x1, y1] = t.box;
+  return {
+    ...t,
+    has: (u, v) => t.has((u - x) / k, (v - y) / k),
+    box: [x0 * k + x, y0 * k + y, x1 * k + x, y1 * k + y],
+    o: t.o.map((v, i) => v * k + (i % 2 ? y : x)),
+  };
+}
+
 /** For each of these pieces: how many outlines have its middle in them, and how much of the area of the two the best of them shares. */
-function fits(pieces: Found[], truth: CutPiece[]): Array<{ outlines: number; share: number }> {
+function fits(pieces: Found[], truth: CutPiece[], k = 1): Array<{ outlines: number; share: number }> {
   return truth.map(({ o }) => {
     const m = measure(o);
     const near = pieces.filter((p) => inOutline(p.outlineImg, m.x, m.y));
@@ -56,8 +68,8 @@ function fits(pieces: Found[], truth: CutPiece[]): Array<{ outlines: number; sha
     for (const p of near) {
       let both = 0;
       let any = 0;
-      for (let y = Math.round(m.y) - 70; y < m.y + 70; y += 3)
-        for (let x = Math.round(m.x) - 70; x < m.x + 70; x += 3) {
+      for (let y = Math.round(m.y) - 70 * k; y < m.y + 70 * k; y += 3 * k)
+        for (let x = Math.round(m.x) - 70 * k; x < m.x + 70 * k; x += 3 * k) {
           const [a, b] = [inOutline(o, x, y), inOutline(p.outlineImg, x, y)];
           if (a && b) both++;
           if (a || b) any++;
@@ -195,6 +207,50 @@ describe('pieces by their rims', () => {
     expect(r.pieces.filter((p) => !p.flags.cut)).toHaveLength(inIt.length + more.length);
   }, 60_000);
 
+  it('white pieces in a cardboard lid, photographed from close by, with the phone’s shadow over some: all of them, and nothing of the lid (M10 part 12)', () => {
+    // Twice as close as usual: a piece is 146 px wide. The cardboard has a grain, so its colours tell little.
+    const W = 2400;
+    const H = 1700;
+    const at: Point[] = [0, 1, 2, 3].flatMap((i) => [0, 1, 2].map((j): Point => [420 + 480 * i + 40 * j, 380 + 420 * j + 30 * (i % 2)]));
+    const whites = at.map((p, i) => bigger(cutPiece(11 + 3 * i, [0, 0], 35 * i, [236, 236, 232]), p, 2));
+    const wall: Rgb = [150, 132, 116];
+    const lid: Thing[] = [
+      { ...rect(60, 40, W - 60, H - 40), rgb: wall, rim: { px: 6, dark: 0.6 } },
+      {
+        ...rect(160, 140, W - 160, H - 140),
+        rgb: (x, y) => [190, 174, 160].map((v) => v + 9 * Math.sin(x * 1.9 + 3 * Math.sin(y * 0.7)) * Math.sin(y * 2.3)) as Rgb,
+      },
+    ];
+    // Its edge runs across two pieces.
+    const shade = (x: number, y: number) => 1 - 0.42 / (1 + Math.exp((Math.hypot(x - 1900, y - 1500) - 700) / 30));
+    const img = drawTable([...lid, ...whites], { width: W, height: H, light: shade, noise: 3 });
+    const { r } = scanFreePixels(cv, img, { catalog: [], pitchMm: 18.6, zoom: 1, kind: 'overview', table: null });
+    const whole = r.pieces.filter((p) => !p.flags.cut && !p.flags.clump);
+    expect(fits(whole, whites, 2).every((q) => q.outlines === 1 && q.share > 0.8)).toBe(true);
+    expect(r.pieces.filter((p) => !p.flags.cut)).toHaveLength(whites.length);
+  }, 120_000);
+
+  it('heaps of one colour without a seam, on a table with a grain, stay when many pieces lie beside them: they look like no piece, but lie free on the table', () => {
+    const grain: Thing = {
+      ...rect(-10, -10, 1700, 1300),
+      rgb: (x, y) => [190, 174, 160].map((v) => v * (1 + 0.2 * Math.sin(x * 1.9 + 3 * Math.sin(y * 0.7)) * Math.sin(y * 2.3))) as Rgb,
+    };
+    const colours: Rgb[] = [DARK, [150, 60, 60], [236, 236, 232]];
+    for (const seed of [2, 3]) {
+      const singles = [0, 1, 2, 3, 4].flatMap((i) =>
+        [0, 1, 2].map((j) => cutPiece(7 * seed + 11 + 3 * i + j, [150 + 170 * i, 180 + 200 * j], 25 * i + 40 * j + 13 * seed, colours[(i + j) % 3]!)),
+      );
+      const heaps = [0, 1].flatMap((k) =>
+        pushedTogether(10 * seed + k, 3, [1250, 300 + 560 * k], [colours[(k + seed) % 3]!], 14).map((q) => ({ ...q, rim: { px: 1.5, dark: 0.72 } })),
+      );
+      const r = scan(drawTable([grain, ...singles, ...heaps], { width: 1600, height: 1200, seed, noise: 4 }));
+      expect(
+        fits(r.pieces, [...singles, ...heaps]).filter((q) => !q.outlines),
+        `scene ${seed}`,
+      ).toHaveLength(0);
+    }
+  }, 60_000);
+
   it('print in a lid is no piece', () => {
     const lid: Thing = { ...rect(200, 200, 760, 760), rgb: [232, 230, 226], rim: { px: 2, dark: 0.75 }, shadow: { px: 5, dark: 0.6 } };
     const print = [letter(260, 260), letter(330, 260), letter(400, 260), { ...rect(300, 480, 380, 560), rgb: [180, 60, 90] as Rgb }];
@@ -269,6 +325,17 @@ describe('rimPieces', () => {
     expect(small.pieces).toHaveLength(12);
     expect(small.size * 0.88).toBeGreaterThan(0.95);
     expect(small.size * 0.88).toBeLessThan(1.1);
+  });
+
+  it('…also when it is far off, so that hardly one looks like a piece at first (M10 part 12)', async () => {
+    const grid = [0, 1, 2, 3].flatMap((i) =>
+      [0, 1, 2].map((j) => cutPiece(11 + 3 * i + j, [160 + 220 * i, 160 + 220 * j], 25 * i + 40 * j, MIXED[(i + j) % 3]!)),
+    );
+    for (const said of [0.7, 1.35]) {
+      const r = await look(grid, { areaAt: () => said * one });
+      expect(r.pieces, `× ${said}`).toHaveLength(12);
+      expect(Math.abs(r.size * said - 1), `× ${said}`).toBeLessThan(0.12);
+    }
   });
 
   it('scores outlines found before: a whole piece high, half a piece low', async () => {

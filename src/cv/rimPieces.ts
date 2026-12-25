@@ -61,6 +61,9 @@ export const RIMS = {
   sizeMin: 5,
   sizeScore: 0.7,
   sizeOff: 1.08,
+  /** With fewer clear ones than that, these sizes are tried too (× the piece's), where there is room for so many pieces. */
+  sizeTries: [0.78, 1.28],
+  sizeTry: 30,
   /** The ground: a patch of at least this many pieces that is smooth (no rim) over at least this share of it. */
   groundMin: 3,
   groundSmooth: 0.75,
@@ -1113,16 +1116,26 @@ export function rimPieces(cv: Cv, input: RimInput): RimResult {
   // The clearest pieces alone tell how big one is here…
   const first = () => joined(c, usable(), isGround, ground, areaAt, mm, RIMS.sizeScore, 1);
   let clear = first();
-  const sizes = clear.map((q) => q.area / areaAt((q.box[0] + q.box[2]) / 2, (q.box[1] + q.box[3]) / 2)).sort((a, b) => a - b);
-  const k = sizes[sizes.length >> 1] ?? 1;
-  if (sizes.length >= RIMS.sizeMin && (k > RIMS.sizeOff || k < 1 / RIMS.sizeOff)) {
+  const at = (k: number) => {
     size = k;
     areaAt = (x, y) => size * input.areaAt(x, y);
     c.judged.clear();
     ground = groundOf(c, rgb, areaAt, input.table);
     places = placesOf(cv, c, ground, areaAt(w / 2, h / 2));
     clear = first();
+  };
+  // (Far off, hardly one is clear: then one that much smaller or bigger may be.)
+  if (clear.length < RIMS.sizeMin && w * h >= RIMS.sizeTry * input.areaAt(w / 2, h / 2)) {
+    let best = { k: 1, n: Math.max(clear.length, RIMS.sizeMin - 1) };
+    for (const k of RIMS.sizeTries) {
+      at(k);
+      if (clear.length > best.n) best = { k, n: clear.length };
+    }
+    if (size !== best.k) at(best.k);
   }
+  const sizes = clear.map((q) => q.area / input.areaAt((q.box[0] + q.box[2]) / 2, (q.box[1] + q.box[3]) / 2)).sort((a, b) => a - b);
+  const k = sizes[sizes.length >> 1] ?? size;
+  if (sizes.length >= RIMS.sizeMin && (k / size > RIMS.sizeOff || k / size < 1 / RIMS.sizeOff)) at(k);
   // …and which solid areas are heaps, their pieces not in line: these are looked at whole.
   const { heaps } = looseOnes(c, clear, ground, isGround, places.solid);
   for (let l = 1; l <= c.n; l++)

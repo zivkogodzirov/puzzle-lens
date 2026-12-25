@@ -21,6 +21,7 @@ import type { Grid, Mat3, PhotoQuality, PieceRow, Project, SnapRow, Vec2 } from 
 import type { FoundPiece } from '../../cv/pieceFinder';
 import { coinById, MK_COINS, type CoinType } from '../../cv/coin';
 import { DEFAULT_PITCH_MM } from '../../cv/pieceFinder';
+import { plainPhoto } from '../../cv/plainPhoto';
 import { REAL_PIECE_AREA_SHARE } from '../../cv/scanMarkerless';
 import { CoverageMap, PhotoResult, type OutlineFlag } from '../components/ScanMaps';
 import { shownCounts, shownOutlines, shownPieces, type ShownPiece } from '../photoPieces';
@@ -158,7 +159,7 @@ async function rescaleCatalog(projectId: string, k: number): Promise<void> {
 /** A small copy of a photo for showing (about 1,200 px wide), or null where the browser can't resize while decoding. */
 async function smallCopy(blob: Blob): Promise<HTMLCanvasElement | null> {
   try {
-    const bmp = await createImageBitmap(blob, { resizeWidth: 1200, resizeQuality: 'medium' });
+    const bmp = await createImageBitmap(await plainPhoto(blob), { resizeWidth: 1200, resizeQuality: 'medium' });
     const c = document.createElement('canvas');
     c.width = bmp.width;
     c.height = bmp.height;
@@ -632,6 +633,7 @@ export function ScanScreen() {
                   sideConf: pt.sideConf,
                   light: pt.light ?? null,
                   fp: pt.fp ?? null,
+                  rim: pt.rim ?? null,
                 }
               : null,
           };
@@ -996,7 +998,7 @@ export async function saveOpenSpots(project: Project, fin: FinishedCheck): Promi
   if (fin.gaps.length && fin.thumb) {
     await putBlob(id, 'open-spots', fin.thumb);
     return updateProject(project.id, {
-      openSpots: { cols: fin.cols, rows: fin.rows, gaps: fin.gaps, gapSides: fin.gapSides, thumbBlobId: id, ts: Date.now() },
+      openSpots: { cols: fin.cols, rows: fin.rows, gaps: fin.gaps, gapSides: fin.gapSides, gapRims: fin.gapRims, thumbBlobId: id, ts: Date.now() },
       finishedAt: null,
     });
   }

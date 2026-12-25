@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { BATCH, MOVED_SHAPE_MM, planMerge, shapeDistance, shapeSignature, type FoundForCatalog } from '../../src/project/catalog';
 import { piecesIn } from '../../src/project/pieceFlags';
-import type { PieceRow, Vec2 } from '../../src/project/types';
+import type { PieceRow, Rim, Vec2 } from '../../src/project/types';
 import { generatePuzzle } from '../synth/index';
 
 function found(x: number, y: number, extra: Partial<FoundForCatalog> = {}): FoundForCatalog {
@@ -69,6 +69,32 @@ describe('catalog merge', () => {
     const over = planMerge(cat, [found(100.2, 100, { areaMm2: 420 })], ctx(4, 3));
     expect(over.updates[0]!.areaMm2).toBe(380);
     expect(over.updates[0]!.bestPxPerMm).toBe(9);
+  });
+
+  it('a piece scanned before its rim was kept (M10 part 12) gets the patch of the next photo that shows it whole; one that has it keeps its own', () => {
+    const patch = (extra: object = {}) => ({
+      blob: new Blob(['x']),
+      flats: [false, false, false, false] as [boolean, boolean, boolean, boolean],
+      sure: true,
+      ...extra,
+    });
+    const rim: Rim = [
+      [1, 2],
+      [3, 4],
+      [5, 6],
+      [7, 8],
+    ];
+    const old = apply([], planMerge([], [found(100, 100, { patch: patch() })], ctx(4, 1)));
+    const again = (cat: PieceRow[], extra: Partial<FoundForCatalog>, now = 2) => planMerge(cat, [found(100.5, 100, extra)], ctx(4, now));
+    const plan = again(old, { patch: patch({ rim }) });
+    expect(plan.updates[0]!.patch).toMatchObject({ rim, ts: 2, blobId: old[0]!.patch!.blobId });
+    expect(plan.patches).toHaveLength(1);
+    expect(plan.updates[0]!.outlineMm).toEqual(old[0]!.outlineMm);
+    // Not from a part of it, nor from a photo that has none either.
+    expect(again(old, { patch: patch({ rim }), flags: { part: true } }).updates[0]!.patch).toEqual(old[0]!.patch);
+    expect(again(old, { patch: patch() }).updates[0]!.patch).toEqual(old[0]!.patch);
+    const has = apply(old, plan);
+    expect(again(has, { patch: patch({ rim }) }, 3).updates[0]!.patch!.ts).toBe(2);
   });
 
   it('two pieces close together each keep their own match', () => {

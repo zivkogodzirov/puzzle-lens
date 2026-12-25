@@ -19,9 +19,10 @@ import type { PixelBuffer } from './frameAnalyser';
 import { cvGuard } from './loadCv';
 import { withScope } from './scope';
 import { findBoxQuad, orderCorners, rectifyQuad, type Point } from './rectify';
+import { cellMiddle, holeRims, likePiece, turnRim } from './holeShape';
 import { deltaE, rgbToLab } from './tableModel';
 import { applyH, fitHomography } from '../geo/homography';
-import type { Vec2 } from '../project/types';
+import type { Rim, Vec2 } from '../project/types';
 
 export interface AssembledGrid {
   /** Corners in photo px (TL, TR, BR, BL). */
@@ -46,6 +47,8 @@ export interface AssembledGrid {
    * into the hole), 'f' the puzzle's edge, 'o' another gap (unknown), '?' not readable.
    */
   gapSides: string[];
+  /** Each gap's rim, side by side (the same order and orientation as its sides): where the pieces beside it end (src/cv/holeShape.ts). */
+  gapRims: Rim[];
   /** How many of the gaps have the colour of the table beside the puzzle (the others lie in a darker or brighter light). */
   sameLight: number;
   /**
@@ -614,10 +617,12 @@ export function readAssembledGrid(
     }
   const unsurePx = toPhoto ? unsure.map((n): [number, number] => applyH(toPhoto, [((n % nX) + 0.5) / nX, (Math.floor(n / nX) + 0.5) / nY])) : [];
   let gapSides: string[] = [];
+  let gapRims: Rim[] = [];
   if (gapRect.length) {
     const sidesRect = holeSides(data, W, H, nX, nY, labs);
     // Turned: the reported top is the straightened picture's right side, and so on round.
     gapSides = sidesRect.map((sd) => (turnedNow ? [1, 2, 3, 0].map((k) => sd[k]).join('') : sd));
+    gapRims = holeRims(data, W, H, nX, nY, labs).map((r) => (turnedNow ? turnRim(r, 3) : r));
   }
   return {
     cornersPx,
@@ -630,6 +635,7 @@ export function readAssembledGrid(
     gaps,
     gapsPx,
     gapSides,
+    gapRims,
     sameLight,
     unsure: unsure.length,
     unsurePx,
@@ -998,13 +1004,6 @@ function holeSides(
   const ch = H / nY;
   const cells = [...gaps].sort((a, b) => a[0] - b[0]).map(([n, lab]) => ({ i: n % nX, j: Math.floor(n / nX), lab }));
   return cells.map(({ i, j, lab }) => {
-    const table = (x: number, y: number): number | null => {
-      const X = Math.round(x);
-      const Y = Math.round(y);
-      if (X < 0 || Y < 0 || X >= W || Y >= H) return null;
-      const k = (Y * W + X) * 4;
-      return deltaE(rgbToLab(data[k]!, data[k + 1]!, data[k + 2]!), lab) < GAP_PIXEL_DELTA_E ? 1 : 0;
-    };
     return [0, 1, 2, 3]
       .map((d) => {
         const [di, dj] = [
@@ -1017,6 +1016,15 @@ function holeSides(
         const nj = j + dj!;
         if (ni < 0 || nj < 0 || ni >= nX || nj >= nY) return 'f';
         if (gaps.has(nj * nX + ni)) return 'o';
+        // A white piece on a pale table differs from it by no more than the table does from itself (GAP_PIXEL_DELTA_E): told apart by the piece's own colour.
+        const like = likePiece(lab, cellMiddle(data, W, cw, ch, ni, nj));
+        const table = (x: number, y: number): number | null => {
+          const X = Math.round(x);
+          const Y = Math.round(y);
+          if (X < 0 || Y < 0 || X >= W || Y >= H) return null;
+          const k = (Y * W + X) * 4;
+          return like(rgbToLab(data[k]!, data[k + 1]!, data[k + 2]!)) < 0.5 ? 1 : 0;
+        };
         // Side middle, outward normal and the side's direction, in px; sizes across and along.
         const sN = d % 2 ? cw : ch;
         const sL = d % 2 ? ch : cw;

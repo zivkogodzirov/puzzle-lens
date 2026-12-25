@@ -1,8 +1,22 @@
-# M10, part 11: a finished puzzle with a big pale sky (and M10 parts 1–10, M9 parts 1–6, M8 parts 1, 3 and 4, M7, M6, M5, still to check)
+# M10, part 12: the last pieces of a pale sky (and M10 parts 1–11, M9 parts 1–6, M8 parts 1, 3 and 4, M7, M6, M5, still to check)
+
+**New in M10 part 12:** this part comes from your 27 new photos. They show the end of your skyline puzzle: 15 holes, all in the sky, and the 15 white pieces for them in a box lid.
+
+**1. The last white pieces find their holes.** All 15 pieces are plain white, so their picture says nothing. Until now the app put 3 of 45 at the right hole (15 pieces on 3 photos). Now it also compares the **exact shape** of each hole with the exact shape of each piece: how wide it is, and where each knob sits and leans. **41 of 45** are right at the first try, and the right hole is always among the first three. None of its "Very likely" answers was wrong. For *The Kiss* it stays as good as before.
+
+**2. White pieces in a box lid, photographed from close by, are found.** On your 3 photos of the lid the old version found **none of the 15** pieces. Now it finds **all 15 on each photo**, also with the phone's shadow over some of them, and the coin beside them isn't counted.
+
+**3. Your finished skyline puzzle is read right.** This is the first real test of part 11, until now I only had painted skies: 36 × 28, exactly **15 holes** on one photo and none on the other.
+
+**4. The box photo.** When a picture is pale at its edge, like your sky, the app cut off the top of it when it guessed the corners. Now the four dots sit on the real corners by themselves.
+
+**5. iPhone photos (.heic) keep their real brightness.** They carry an extra layer for very bright screens. On my Mac, Safari's engine used that layer and turned your cream table white, and then many pieces were lost. Now the app leaves the layer out. I can't see from here if your iPhone did the same.
+
+**Good to know:** for the holes' shapes the app needs a **new photo of the puzzle and a new photo of the pieces**, both taken with this version. The photo of the puzzle must be sharp: take it from straight above.
 
 **New in M10 part 11:** the app now recognises a **finished (or nearly finished) puzzle with a big pale sky**, as your skyline puzzle will have. Until now it took such a sky for your table: for the app the puzzle ended below the sky, so it read the photo as one of loose pieces. Now it looks for the **net of seams** between the pieces. Your table is smooth over wide stretches, but in a puzzle there is a seam at every piece, whatever its colour.
 
-**How I tested it:** I have no photo of your finished skyline puzzle, so I painted a pale sky onto your 4 photos of *The Kiss* (26 test pictures; they stay on your Mac). The version before recognised none of the 26. This one reads **all 26** as 28 × 36. Your 4 photos are read as before, and none of your 26 other photos is taken for a finished puzzle.
+**How I tested it:** I had no photo of your finished skyline puzzle then, so I painted a pale sky onto your 4 photos of *The Kiss* (26 test pictures; they stay on your Mac). The version before recognised none of the 26. This one reads **all 26** as 28 × 36. Your 4 photos are read as before, and none of your 26 other photos is taken for a finished puzzle.
 
 **Missing pieces in the sky:** the app finds nearly all of them now, also a single one. Where it can't be sure, it says so and marks the spot with a **dashed yellow square** ("Can't tell") when you tap **See photo**, so you know where to look. **Loose pieces lying in the holes** are noticed more reliably, too. Then the app doesn't save the empty spots, because it can't see the ones under them.
 
@@ -88,6 +102,15 @@ These steps are for version **{version}** (Settings shows the version).
 1. If a banner says a new version is ready, tap **Reload** first, then open this 🧪 Test tab again.
 2. Lay your leftover pieces on the table, then open *The Kiss* → **Scan pieces** → take an **overview photo** (the live view compares the camera with your newest scan photo, so the pieces must still lie where they were photographed). The pieces under **Pieces** should show their spots among your holes, as in M4.
 
+## M10 part 12: the last pieces of a pale sky
+1. Take your **skyline puzzle**. If it is finished, take **8 pieces out of the sky**, some of them side by side. Lay them into the **box lid**, picture side up, not touching each other.
+2. Open the skyline puzzle in the app. (Not in the app yet? Tap **New puzzle** on Home and photograph the box. **Do the four dots sit on the corners of the whole picture, with all of the sky inside?**)
+3. Go to the **Picture** tab and tap **Photograph the puzzle so far**. Take one photo of the whole puzzle from straight above. Does the card say **8** possible gaps?
+4. Tap the **camera button** at the top, then **Whole table** above the big button. Take a photo of the lid from close by, so that the lid fills the picture. Does the card say **"Found 8 pieces"**?
+5. Tap **See where they go**, then tap a piece with a green tick ("Very likely"). Try it in that hole. **Does it fit?** Do this for all 8 and count: how many fit at the first try?
+6. Tap the camera button once more and choose the lid's photo with **Photos** instead of taking a new one (one from the iPhone's own Camera app). Are the same pieces found?
+7. Send me your count from step 5, and a screenshot when a piece is missing or a "Very likely" one doesn't fit.
+
 ## M10 part 11: a finished puzzle with a big pale sky
 **Tap "Whole table" above the big button before every photo here:** after the first photo the app changes to Close-ups by itself.
 1. Use *The Kiss* (finished or nearly finished; if it has no holes, take 5 pieces out, two of them side by side). Take all loose pieces **off the puzzle**, and see that about a hand's width of table shows all round it.
@@ -96,7 +119,7 @@ These steps are for version **{version}** (Settings shows the version).
 4. Tap **See photo** and zoom in. Is there a red square on nearly every hole, and none on a piece? If you see **dashed yellow squares**, are those spots really hard to tell?
 5. Now put **2 loose pieces into the holes**, just lying there, not pressed in. Take another photo in the same way. Does the card say that loose pieces lie in the holes or on the puzzle, and that the empty spots were **not saved**?
 6. Take the 2 pieces out again and take one last photo, so that the right spots are saved.
-7. **When your skyline puzzle is finished, or nearly:** do steps 1 to 4 with it. That is what this part is for. Does the card say "Finished puzzle" with the right number of pieces across and down?
+7. Do steps 1 to 4 with your **skyline puzzle**, too. That is what this part is for. (The steps of part 12 above do the same, so once is enough.)
 8. Send me a screenshot when a finished puzzle isn't recognised, and of any red square that is on a piece.
 
 ## M10 part 10: missed holes, a coin, bare table

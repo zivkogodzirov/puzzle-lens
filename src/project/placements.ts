@@ -202,7 +202,15 @@ async function placeNow({ project, pieces, reader, all }: PlaceCall, onProgress:
   let open: OpenSpotsInput | null = null;
   if (project.openSpots) {
     const thumb = await getBlob(project.openSpots.thumbBlobId);
-    if (thumb) open = { cols: project.openSpots.cols, rows: project.openSpots.rows, gaps: project.openSpots.gaps, gapSides: project.openSpots.gapSides, thumb };
+    if (thumb)
+      open = {
+        cols: project.openSpots.cols,
+        rows: project.openSpots.rows,
+        gaps: project.openSpots.gaps,
+        gapSides: project.openSpots.gapSides,
+        gapRims: project.openSpots.gapRims,
+        thumb,
+      };
   }
   // Among empty spots, all pieces go in one batch so the colour match is measured from all of them.
   const BATCH = open ? Math.max(40, todo.length) : 40;
@@ -212,7 +220,14 @@ async function placeNow({ project, pieces, reader, all }: PlaceCall, onProgress:
     for (const p of part) {
       const b = await getBlob(p.patch!.blobId);
       if (!b) continue;
-      input.push({ id: p.id, rgba: new Uint8Array(await b.arrayBuffer()), flats: p.patch!.flats, sure: p.patch!.sure });
+      input.push({
+        id: p.id,
+        rgba: new Uint8Array(await b.arrayBuffer()),
+        flats: p.patch!.flats,
+        sure: p.patch!.sure,
+        sides: p.patch!.sides,
+        rim: p.patch!.rim,
+      });
     }
     if (input.length) {
       const reply = await reader.placePieces(box, boxKey, { cols: project.grid.cols, rows: project.grid.rows }, input, cache.colour, open);

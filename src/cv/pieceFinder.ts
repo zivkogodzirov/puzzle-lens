@@ -571,6 +571,26 @@ export const SEG = {
   rimBetter: 0.08,
   /** It stands for several of them only when these together are at most this big (× the new one). */
   rimBoth: 1.35,
+  /**
+   * On a rough table, where its colours say that it has ended: a piece only with this score, and this share of its border on bare ground (those
+   * in the shadow on IMG_9440 and 9443 0.74 to 0.95, and all of it; a plastic bag beside the box on IMG_9245 0.87 of it at most).
+   */
+  rimBeyond: [0.7, 0.95] as const,
+  /**
+   * On a rough table with at least so many pieces by their rims, an old outline that has none stays only when it reads as a piece this well: the
+   * touching pieces that the rims miss on IMG_9245 and 9246 have 0.4 to 1, the walls of the box lid on IMG_9440 and 9442 none at all, the letters
+   * on the box's side 0.36 at a shape that fits no piece (`rimFit`). Nor does one much smaller than these
+   * (`rimSmall`): a hole of the puzzle beside it 0.39, a piece with half its outline on IMG_9245 0.48.
+   */
+  rimMany: 8,
+  rimNone: 0.25,
+  rimFit: [0.5, 0.1] as const,
+  rimSmall: 0.42,
+  /**
+   * But whatever has bare ground along this share of its border and an edge this hard (the median step over 2 px, × the brightness) stays: drawn
+   * heaps 0.86 and 0.7, a piece on IMG_9246 0.9 and 0.54; a lid's walls and the letters at most 0.7, shadows on a lid at most 0.09, that hole 0.11.
+   */
+  rimClear: [0.8, 0.2] as const,
   /** On a rough table an old outline is a gap between pieces when this much of it lies in new ones, and this much in these or on the ground. */
   rimGap: [0.2, 0.6] as [number, number],
   /** One in none of these places, but beside them, needs this score (and none at all beside a built puzzle). */
@@ -2863,6 +2883,10 @@ function rimLook(
   if (!boxes.length) return { pieces, regions };
   // Real print by its rim all round: the rules for faint blobs (onePiece) don't apply.
   c = { ...c, white: c.white.slice() };
+  // On a rough table its colours don't always tell where it ends (a hand's shadow on a lid): beyond that, only what lies free on bare ground.
+  // (Not with marker cards in the photo.)
+  const beyond = whole && !c.cards ? { ...c, cardZone: new Uint8Array(w * h) } : null;
+  const liesFree = (q: RimPiece) => q.score >= SEG.rimBeyond[0] && q.onGround >= SEG.rimBeyond[1] && !q.tied && !q.shut;
   if (lids.length) {
     c = { ...c, cardZone: c.cardZone.slice() };
     for (const [x0, y0, x1, y1] of lids) for (let y = y0; y < y1; y++) c.cardZone.fill(0, y * w + x0, y * w + x1);
@@ -2915,7 +2939,7 @@ function rimLook(
       const roi = new Uint8Array(rw * rh);
       for (let y = 0; y < q.h; y++) roi.set(q.roi.subarray(y * q.w, (y + 1) * q.w), (y + at.y0 - ry) * rw + at.x0 - rx);
       mark(q, c.white, 1);
-      const piece = withScope((sc) => onePiece(cv, sc, c, roi, [rx, ry, rw, rh], q.area, exp, false));
+      const piece = withScope((sc) => onePiece(cv, sc, beyond && liesFree(q) ? beyond : c, roi, [rx, ry, rw, rh], q.area, exp, false));
       if (!piece || 'kind' in piece || piece.flags.cut) continue;
       const { clump: _c, weak, ...flags } = piece.flags;
       void _c;
@@ -2987,9 +3011,30 @@ function rimLook(
     return inNew >= SEG.rimGap[0] * px.length && inNew + px.reduce((n, p) => n + (ground[p] && !own[p] ? 1 : 0), 0) >= SEG.rimGap[1] * px.length;
   };
   if (!whole) for (const [p, { same }] of old) if (same.length === 1 && instead[same[0]!]) found[same[0]! - 1]!.piece.first ??= p;
+  /** The shape of no piece: letters on a box have rims all round, too. (Those of pieces that read badly fit 0.13 to 0.77.) */
+  const fitsNone = (p: FoundPiece) => {
+    const { quality, fit } = readShape(p.outlineMm) ?? { quality: 0, fit: 0 };
+    return quality < SEG.rimFit[0] && fit < SEG.rimFit[1];
+  };
+  /** On a rough table with many pieces found by their rims, and how big these are. */
+  const isMany = whole && found.length >= SEG.rimMany;
+  const usual = found.map((q) => q.piece.areaMm2).sort((a, b) => a - b)[found.length >> 1]!;
+  /** With bare ground nearly all round and a hard edge: a thing that lies on the table (touching pieces read as none), no wall and no soft shadow. */
+  const standsClear = (p: FoundPiece) =>
+    borderAt([...inside(p.outlineImg)], w, h, ground) >= SEG.rimClear[0] &&
+    quantile(
+      acrossEdge(c.img, small(p.outlineImg)).map(
+        ({ line }) => Math.max(...line.slice(2).map((v, k) => Math.abs(v - line[k]!))) / Math.max(1, (line[0]! + line[10]!) / 2),
+      ),
+      0.5,
+    ) >= SEG.rimClear[1];
+  /** There, an outline without a rim that doesn't look like a piece in the least, as on a lid's wall. */
+  const isNone = (p: FoundPiece) =>
+    isMany && !p.flags.cut && ((readShape(p.outlineMm)?.quality ?? 0) < SEG.rimNone || fitsNone(p) || p.areaMm2 < SEG.rimSmall * usual) && !standsClear(p);
   const stay = pieces.filter((p) => {
     const o = old.get(p);
-    return !o || !(o.same.length ? o.same.some((i) => instead[i]) : whole && isGap(o.px));
+    if (!o) return !isNone(p);
+    return !(o.same.length ? o.same.some((i) => instead[i]) : whole && (isGap(o.px) || isNone(p)));
   });
   /** Not taken after all. */
   const leave = (i: number) => {
@@ -3132,7 +3177,7 @@ function rimLook(
   }
   // Beside these, on a smooth table, only what can't be anything else: the other looks have seen to the rest.
   const free = ({ at, beside }: (typeof found)[number]) => at.score >= SEG.rimFree && !at.tied && !at.shut && !beside;
-  const take = found.filter((q, i) => taken[i + 1] && (whole || placed[i + 1] || free(q)));
+  const take = found.filter((q, i) => taken[i + 1] && (whole ? !isMany || q.at.onGround >= SEG.rimClear[0] || !fitsNone(q.piece) : placed[i + 1] || free(q)));
   return { pieces: [...keep, ...take.map((q) => q.piece), ...extra], regions: left };
 }
 

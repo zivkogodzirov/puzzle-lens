@@ -6,9 +6,29 @@ The steps for the newest part are also inside the app: tap the round **🧪** bu
 
 1. On Wi-Fi, open the app and leave it open for about 15 seconds. When the banner **"A new version of Puzzle Lens is ready"** shows, tap **Reload**.
 2. No banner? Close the app completely (swipe it up and away), open it again and wait again.
-3. Tap **🧪**: the page must start with **"M10, part 11"**. If it doesn't, send me a screenshot of **Settings** (the version is there).
+3. Tap **🧪**: the page must start with **"M10, part 12"**. If it doesn't, send me a screenshot of **Settings** (the version is there).
 
 (Parts 1 to 4 reached your iPhone together on 2026-12-22: until then one small file was missing on the website, my mistake.)
+
+## Part 12: the last pieces of a pale sky
+
+**New:** the last white pieces of a pale sky find their holes by their exact shape, and white pieces in a box lid are found from close by. It comes from your 27 photos of the end of the skyline puzzle.
+
+**Why:** all 15 leftover pieces are plain white, so their picture says nothing. The app only knew "knob" or "hollow" for each side, and most of the 15 pieces share the same pattern with others. On top of that it misread the holes' sides, because white pieces are so close to your cream table. And in the photos of the lid it found no piece at all: it took the photo for one from farther away.
+
+**How:** the app follows the edge of every hole along the pieces round it, and compares it with the outline of each leftover piece, in every turn. A piece that fits lies within about 0.3 mm of the hole's edge, a wrong one 0.5 to 0.7 mm. In the lid it tries more than one distance and takes the one at which many things of one size look like pieces.
+
+**Measured:** 15 pieces on 3 photos: right hole first 3 → 41 of 45, among the first three 9 → 45, no wrong "Very likely". *The Kiss*: 75 of 84 right first, as before. Pieces found in the lid 0 → 45 of 45. The skyline puzzle: 36 × 28, 15 of 15 holes, none on the finished one. Corners of the box picture: up to 510 → 6 pixels off (of 4,032).
+
+1. Skyline puzzle: take 8 pieces out of the sky (some side by side) and lay them into the box lid, picture side up, not touching.
+2. If the puzzle isn't in the app yet: **New puzzle**, photograph the box. Do the four dots sit on the corners of the whole picture, with all of the sky inside?
+3. **Picture** tab → **Photograph the puzzle so far**, one photo from straight above. Does the card say 8 possible gaps?
+4. Camera button → **Whole table** → photo of the lid from close by. Does the card say "Found 8 pieces"?
+5. **See where they go** → tap a piece with a green tick and try it in its hole. How many of the 8 fit at the first try?
+6. Choose a photo of the lid with **Photos**. Are the same pieces found?
+7. Send the count from step 5, and a screenshot when a piece is missing or a "Very likely" one doesn't fit.
+
+**Still to do:** a hole with only one or two finished pieces round it says little about its shape; there the app often shows "Several places look alike".
 
 ## Part 11: a finished puzzle with a big pale sky
 

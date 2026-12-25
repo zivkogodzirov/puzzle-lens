@@ -38,6 +38,8 @@ export interface PlacementSpot {
   p: number;
   /** With `full`: the score in each of the 4 turns (−Infinity where a turn isn't allowed). */
   rotScores?: number[];
+  /** Among the empty spots: what the hole's rim says for (> 0) or against each of the 4 turns (src/cv/holeShape.ts), when it is known. */
+  rimScores?: number[];
   /**
    * Where the piece fits best on the box picture relative to the spot (cells, ±0.19): the box
    * picture's misfit there (box-to-grid correction, src/cv/boxFit.ts).

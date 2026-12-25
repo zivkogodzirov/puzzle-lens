@@ -10,11 +10,11 @@ import { cvCounters } from '../cv/scope';
 import { tileStats, twoXRatio, twoXWindows } from '../cv/photoAnalysis';
 import { runCvBench } from '../cv/bench';
 import { readVideoFrame } from '../shared/frameRead';
-import { JPEG_HEADER_BYTES, parseJpegHeader } from '../device/jpeg';
 import { probeWorkerCapabilities } from '../shared/workerCaps';
 import type { CvBenchResult, PhotoStats, TwoXResult, WorkerInitInfo, WorkerMemory } from '../shared/types';
 import type { ReaderApi } from '../shared/apis';
 import { PhotoChecker } from '../cv/photoCheck';
+import { photoSize, plainPhoto } from '../cv/plainPhoto';
 import { setupFromPhoto, toGray } from '../cv/tableSetup';
 import { ensureRgba, scanPixels, tableFromPixels } from '../cv/scanPhoto';
 import { gridPxPerMm, loosePiecesBeside, piecesOnPuzzle, scanFreePixels } from '../cv/scanFreePixels';
@@ -24,10 +24,10 @@ import { readShape, READ_OK } from '../cv/shapeRead';
 import { buildBoxGrid, extractPatch, patchStats, placePiece, spotStats, PATCH_SIZE, type BoxGrid, type ColourMatch } from '../cv/placement';
 import { fitColour } from '../cv/colourFit';
 import { tableAround } from '../cv/colourGroups';
-import { orientSpots, SPOT_THUMB_CELL, straightenQuad } from '../cv/openSpots';
+import { addRimScores, orientSpots, SPOT_THUMB_CELL, straightenQuad } from '../cv/openSpots';
 import type { FreeScanOptions, FreeScanReply, OpenSpotsInput, PieceToPlace, PlaceReply, ScanOptions, ScanReply, TableSetupReply } from '../shared/apis';
-import type { TableModel } from '../project/types';
-import { decodeAtMost, findBoxQuad, RECTIFIED_MAX_SIDE, rectifyQuad, type Point, type RectifyBoxResult } from '../cv/rectify';
+import type { Rim, TableModel } from '../project/types';
+import { decodeAtMost, findBoxPicture, RECTIFIED_MAX_SIDE, rectifyQuad, type Point, type RectifyBoxResult } from '../cv/rectify';
 
 const TILE = 1024;
 /**
@@ -114,19 +114,11 @@ class PhotoReader {
   }
 }
 
-/** Size of a photo as displayed (EXIF orientation applied), read from its header; null if unknown. */
-async function headerSize(blob: Blob): Promise<{ width: number; height: number } | null> {
-  try {
-    const info = parseJpegHeader(new Uint8Array(await blob.slice(0, JPEG_HEADER_BYTES).arrayBuffer()));
-    return info ? { width: info.displayWidth, height: info.displayHeight } : null;
-  } catch {
-    return null;
-  }
-}
-
-async function decode(blob: Blob): Promise<{ reader: PhotoReader; ms: number; original: { width: number; height: number } | null }> {
+async function decode(photo: Blob): Promise<{ reader: PhotoReader; ms: number; original: { width: number; height: number } | null }> {
   const t0 = performance.now();
-  const original = await headerSize(blob);
+  const original = await photoSize(photo);
+  // Without the photo's gain map: some browsers brighten the picture with it until a light table is pure white.
+  const blob = await plainPhoto(photo);
   // imageOrientation defaults to 'from-image', so iPhone photos come out the right way up.
   let bitmap: ImageBitmap;
   if (original && original.width * original.height > MAX_FULL_DECODE_PIXELS) {
@@ -238,7 +230,7 @@ let boxCache: { key: string; grid: BoxGrid } | null = null;
 /** The straightened box picture as a placement grid (kept for the next call with the same key). */
 async function boxGridFor(box: Blob, boxKey: string, grid: { cols: number; rows: number }): Promise<BoxGrid> {
   if (!boxCache || boxCache.key !== boxKey || boxCache.grid.cols !== grid.cols || boxCache.grid.rows !== grid.rows) {
-    const reader = new PhotoReader(await decodeAtMost(box, await headerSize(box), 2048));
+    const reader = new PhotoReader(await decodeAtMost(box, await photoSize(box), 2048));
     try {
       const pixels = ensureRgba(await reader.read({ x: 0, y: 0, width: reader.width, height: reader.height }));
       boxCache = { key: boxKey, grid: buildBoxGrid(pixels, grid.cols, grid.rows) };
@@ -400,6 +392,8 @@ const api: ReaderApi = {
               light: tableAround(rgba, p.outlineImg, ppmHere)?.map((v) => Math.round(v)) ?? null,
               // Its printed picture, for re-identification (M5 part 3).
               fp: rp.fp,
+              // Its outline, to compare with the empty spots' rims.
+              rim: rp.rim ?? null,
             }
           : null;
       });
@@ -426,6 +420,7 @@ const api: ReaderApi = {
         seamStrength: finishedRaw.seamStrength,
         gaps: finishedRaw.gaps,
         gapSides: finishedRaw.gapSides,
+        gapRims: finishedRaw.gapRims,
         unsure: finishedRaw.unsure,
         unsurePreview: finishedRaw.unsurePx.map(([x, y]) => [x * previewScale, y * previewScale] as [number, number]),
         gapsPreview: finishedRaw.gapsPx.map(([x, y]) => [x * previewScale, y * previewScale] as [number, number]),
@@ -526,7 +521,7 @@ const api: ReaderApi = {
   async twoX(oneXBlob: Blob, twoXBlob: Blob): Promise<TwoXResult> {
     const c = await ready();
     // One photo decoded at a time: copy the needed window out of the first, close it, then the second.
-    const twoSize = await headerSize(twoXBlob);
+    const twoSize = await photoSize(twoXBlob);
     const one = await decode(oneXBlob);
     let oneSize: [number, number];
     let aCopy: Rgba;
@@ -555,9 +550,10 @@ const api: ReaderApi = {
   },
 
   /** A small JPEG preview of a photo, for the screen and for reports. */
-  async preview(blob: Blob, maxSide: number, size?: { width: number; height: number }): Promise<Blob> {
-    // Know the size without a full decode: given by the caller, else from the JPEG header, else decode.
-    let known = size ?? (await headerSize(blob));
+  async preview(photo: Blob, maxSide: number, size?: { width: number; height: number }): Promise<Blob> {
+    const blob = await plainPhoto(photo);
+    // Know the size without a full decode: given by the caller, else from the file's header, else decode.
+    let known = size ?? (await photoSize(blob));
     if (!known) {
       const probe = await createImageBitmap(blob);
       known = { width: probe.width, height: probe.height };
@@ -582,7 +578,7 @@ const api: ReaderApi = {
     const t0 = performance.now();
     const c = await ready();
     if (corners.length !== 4) throw new Error('Four corners are needed');
-    const original = await headerSize(photo);
+    const original = await photoSize(photo);
     const reader = new PhotoReader(await decodeAtMost(photo, original, 3072));
     try {
       const W = reader.width;
@@ -620,10 +616,10 @@ const api: ReaderApi = {
   /** Box picture: a first guess of its 4 corners (fractions of the photo), from a copy at most 800 px long. */
   async suggestBoxCorners(photo: Blob): Promise<Array<[number, number]> | null> {
     const c = await ready();
-    const reader = new PhotoReader(await decodeAtMost(photo, await headerSize(photo), 800));
+    const reader = new PhotoReader(await decodeAtMost(photo, await photoSize(photo), 800));
     try {
       const pixels = await reader.read({ x: 0, y: 0, width: reader.width, height: reader.height });
-      return findBoxQuad(c, pixels, pixels.order);
+      return findBoxPicture(c, pixels, pixels.order);
     } finally {
       reader.close();
     }
@@ -663,11 +659,13 @@ const api: ReaderApi = {
     const patches = pieces.map((p) => ({ size: PATCH_SIZE, rgba: p.rgba }));
     // Leftover pieces of a nearly finished puzzle: only its empty spots (turned to match the box picture).
     let spots: PlaceReply['open'] = null;
+    let rims: Rim[] | undefined;
     if (open) {
-      const reader = new PhotoReader(await decodeAtMost(open.thumb, await headerSize(open.thumb), 4096));
+      const reader = new PhotoReader(await decodeAtMost(open.thumb, await photoSize(open.thumb), 4096));
       try {
         const thumb = ensureRgba(await reader.read({ x: 0, y: 0, width: reader.width, height: reader.height }));
-        const o = orientSpots(bg, thumb, open.cols, open.rows, open.gaps, open.gapSides);
+        const o = orientSpots(bg, thumb, open.cols, open.rows, open.gaps, open.gapSides, open.gapRims);
+        rims = o?.rims;
         spots = o ? { cells: o.cells, sides: o.sides, turn: o.turn, fit: o.fit, runnerUp: o.runnerUp } : { cells: [], turn: -1, fit: 0, runnerUp: 0 };
       } finally {
         reader.close();
@@ -688,6 +686,14 @@ const api: ReaderApi = {
       id: p.id,
       placement: placePiece(bg, patches[i]!, { flats: p.flats, flatsSure: p.sure, colour: cm, only, full: Boolean(only) }),
     }));
+    // The holes' detailed shape, when their photo and the pieces' were read with it.
+    if (cells)
+      addRimScores(
+        results.map((r) => r.placement),
+        pieces.map((p) => ({ rim: p.rim ?? null, sides: p.sides })),
+        cells,
+        { rims, sides: spots?.sides },
+      );
     return { results, colour: cm, open: spots, ms: performance.now() - t0 };
   },
 

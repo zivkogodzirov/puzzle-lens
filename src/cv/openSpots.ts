@@ -11,10 +11,11 @@
  * and every spot at most one piece (src/cv/assign.ts).
  */
 import { applyH, fitHomography } from '../geo/homography';
-import type { Vec2 } from '../project/types';
+import type { Rim, Vec2 } from '../project/types';
 import type { PixelBuffer } from './frameAnalyser';
 import { labImage, PLACE, type BoxGrid, type Placement, type PlacementSpot } from './placement';
 import { bestAssignment, pairChances } from './assign';
+import { rimScores, turnRim, type RimPiece } from './holeShape';
 
 /** Pixels per cell of the straightened finished-puzzle picture kept for turning the spots. */
 export const SPOT_THUMB_CELL = 8;
@@ -86,6 +87,8 @@ export interface OrientedSpots {
   cells: Array<[number, number]>;
   /** Their sides (top, right, bottom, left on the box picture), when read in the photo. */
   sides?: string[];
+  /** Their rims, turned like the sides, when read (src/cv/holeShape.ts). */
+  rims?: Rim[];
   /** How alike the turned photo and the box picture are (−1…1), and the next best turn's. */
   fit: number;
   runnerUp: number;
@@ -103,6 +106,7 @@ export function orientSpots(
   rows: number,
   gaps: Array<[number, number]>,
   gapSides?: string[],
+  gapRims?: Rim[],
 ): OrientedSpots | null {
   const lv = box.levels[0];
   const c = lv.cell;
@@ -160,9 +164,34 @@ export function orientSpots(
     cells: gaps.map(([gc, gr]) => turnCell(gc, gr, cols, rows, best.t)),
     // Turned t quarter turns clockwise, the side that faced d now faces d + t.
     sides: gapSides?.length === gaps.length ? gapSides.map((sd) => [0, 1, 2, 3].map((e) => sd[(e - best.t + 4) % 4]).join('')) : undefined,
+    rims: gapRims?.length === gaps.length ? gapRims.map((r) => turnRim(r, best.t)) : undefined,
     fit: best.z,
     runnerUp: fits[1]?.z ?? -1,
   };
+}
+
+/** Adds to each piece's scores at the empty spots (placePiece with `full`) what the holes' rims say about its shape there. */
+export function addRimScores(
+  placements: Placement[],
+  pieces: RimPiece[],
+  cells: Array<[number, number]>,
+  { rims, sides }: Pick<OrientedSpots, 'rims' | 'sides'>,
+): void {
+  if (rims?.length !== cells.length || !pieces.some((p) => p.rim)) return;
+  const key = (c: number, r: number) => `${c},${r}`;
+  const at = placements.map((p) => new Map(p.top.map((t) => [key(t.col, t.row), t])));
+  const spot = cells.map(([c, r]) => key(c, r));
+  const scores = rimScores(
+    pieces,
+    rims.map((rim, j) => ({ rim, sides: sides?.[j] })),
+    (i, j) => at[i]!.get(spot[j]!)?.score ?? -9,
+  );
+  scores.forEach((row, i) =>
+    row.forEach((v, j) => {
+      const t = at[i]!.get(spot[j]!);
+      if (t && v) t.rimScores = v.map((x) => Math.round(x * 1000) / 1000);
+    }),
+  );
 }
 
 /** A piece's spot once each empty spot takes at most one piece. */
@@ -215,6 +244,7 @@ export function chooseSpots(
       m.set(j, t);
       if (t.rotScores) for (let q = 0; q < 4; q++) rows[j]![q] = t.rotScores[q]!;
       else rows[j]![t.rot] = t.score;
+      if (t.rimScores) for (let q = 0; q < 4; q++) rows[j]![q]! += t.rimScores[q]!;
     }
     spots.set(id, m);
     return rows;

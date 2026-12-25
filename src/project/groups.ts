@@ -16,6 +16,7 @@ import {
   type Lab,
   type PieceColours,
 } from '../cv/colourGroups';
+import { plainPhoto } from '../cv/plainPhoto';
 import { db } from '../db/db';
 import { applyH, invertH } from '../geo/homography';
 import { getBlob } from './store';
@@ -62,7 +63,7 @@ async function lightsFromPhotos(pieces: PieceRow[]): Promise<void> {
       const blob = await getBlob(s.blobId!);
       const H = invertH(s.imgToTable!);
       if (!blob || !H) throw new Error('photo missing');
-      const bmp = await createImageBitmap(blob);
+      const bmp = await createImageBitmap(await plainPhoto(blob));
       const k = Math.min(1, PHOTO_SIDE / Math.max(bmp.width, bmp.height));
       const w = Math.round(bmp.width * k);
       const h = Math.round(bmp.height * k);

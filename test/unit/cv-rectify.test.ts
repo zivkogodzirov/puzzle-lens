@@ -7,7 +7,7 @@
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import { getCv, counters, type Cv } from '../helpers/cv';
-import { checkQuad, estimateAspect, findBoxQuad, orderCorners, rectifiedSize, rectifyQuad, type Point } from '../../src/cv/rectify';
+import { checkQuad, estimateAspect, findBoxPicture, findBoxQuad, orderCorners, rectifiedSize, rectifyQuad, type Point } from '../../src/cv/rectify';
 import type { PixelBuffer } from '../../src/cv/frameAnalyser';
 
 let cv: Cv;
@@ -62,8 +62,8 @@ function testPicture(w: number, h: number): PixelBuffer {
   return { data, width: w, height: h, stride: w * 4 };
 }
 
-/** Renders `picture` into a W × H photo on a white "table" with the given corners. */
-function photograph(picture: PixelBuffer, corners: Point[], W: number, H: number): PixelBuffer {
+/** Renders `picture` into a W × H photo on a "table" (white, if no other colour is given) with the given corners. */
+function photograph(picture: PixelBuffer, corners: Point[], W: number, H: number, table: number[] = [245, 245, 245]): PixelBuffer {
   const src = new cv.Mat(picture.height, picture.width, cv.CV_8UC4);
   const dst = new cv.Mat();
   const from = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, picture.width, 0, picture.width, picture.height, 0, picture.height]);
@@ -71,7 +71,7 @@ function photograph(picture: PixelBuffer, corners: Point[], W: number, H: number
   const M = cv.getPerspectiveTransform(from, to);
   try {
     src.data.set(picture.data);
-    cv.warpPerspective(src, dst, M, new cv.Size(W, H), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar(245, 245, 245, 255));
+    cv.warpPerspective(src, dst, M, new cv.Size(W, H), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar(table[0], table[1], table[2], 255));
     return { data: new Uint8ClampedArray(dst.data), width: W, height: H, stride: W * 4 };
   } finally {
     for (const m of [src, dst, from, to, M]) m.delete();
@@ -237,5 +237,123 @@ describe('findBoxQuad (automatic first guess)', () => {
     const h = 240;
     const data = new Uint8ClampedArray(w * h * 4).fill(240);
     expect(findBoxQuad(cv, { data, width: w, height: h, stride: w * 4 }, 'RGBA')).toBeNull();
+  });
+});
+
+describe('findBoxPicture (first guess on a photo of the box)', () => {
+  const SIDES = ['top', 'right', 'bottom', 'left'] as const;
+  type Side = (typeof SIDES)[number];
+  interface BoxLook {
+    /** The side at which the picture fades into the box (none: strong edges all round). */
+    fades?: Side;
+    /** The box's colour, the picture's colour right at the faded edge, and the table's. */
+    box?: number[];
+    pale?: number[];
+    table?: number[];
+    /** How much darker (or, below 0, lighter) the line printed round the picture is than the box. */
+    line?: number;
+    /** Big letters on the box that begin and end right where the picture does. */
+    letters?: boolean;
+    tilt?: { tiltX: number; tiltY: number; spin: number };
+  }
+
+  /** A photo of a box lid with a picture on it and a thin line printed round the picture, and where the picture's corners are on it. */
+  function boxPhoto(look: BoxLook): { photo: PixelBuffer; corners: Point[] } {
+    const { fades, box = [229, 221, 222], pale = [207, 212, 212], table = [236, 230, 200], line = 35, letters = false } = look;
+    const [w, h] = [1000, 780];
+    const pic = { x0: 100, y0: 130, x1: 900, y1: 680 };
+    const frame = 22;
+    const dark = box[0]! < 128;
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let c = box;
+        if (x >= pic.x0 && x < pic.x1 && y >= pic.y0 && y < pic.y1) {
+          const u = (x - pic.x0) / (pic.x1 - pic.x0);
+          const v = (y - pic.y0) / (pic.y1 - pic.y0);
+          // How far from the faded edge, and how far along it.
+          const deep = fades === 'top' ? v : fades === 'bottom' ? 1 - v : fades === 'left' ? u : fades === 'right' ? 1 - u : 1;
+          const along = fades === 'left' || fades === 'right' ? v : u;
+          if (deep < 0.3 + 0.03 * Math.sin(9 * along)) {
+            // The sky: from the pale colour at the edge a little towards orange.
+            c = pale.map((p, i) => p + [18, -10, -40][i]! * deep * (dark ? 0.3 : 1));
+          } else {
+            const houses = 40 * Math.sin(x / 9 + 3 * Math.sin(y / 23)) + 30 * Math.sin(y / 7);
+            c = (dark ? [150, 120, 90] : [60, 75, 105]).map((p) => p + houses);
+          }
+        } else {
+          const out = Math.max(pic.x0 - x, x - pic.x1 + 1, pic.y0 - y, y - pic.y1 + 1);
+          if (out === frame || out === frame + 1) c = box.map((p) => p - line);
+          const inWord = (x - pic.x0) % 40 < 28 && y >= pic.y0 - 80 && y < pic.y0 - 12;
+          if (letters && inWord && ((x >= pic.x0 && x < 260) || (x >= 580 && x < pic.x1))) c = [200, 30, 100];
+        }
+        data.set([c[0]!, c[1]!, c[2]!, 255], (y * w + x) * 4);
+      }
+    }
+    const lid = project(500, 390, { ...(look.tilt ?? { tiltX: 3, tiltY: -2, spin: 1 }), z: 560, f: F, W, H });
+    const M = cv.getPerspectiveTransform(cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, w, 0, w, h, 0, h]), cv.matFromArray(4, 1, cv.CV_32FC2, lid.flat()));
+    const m = Array.from(M.data64F as Float64Array);
+    const corners = ([[pic.x0, pic.y0], [pic.x1, pic.y0], [pic.x1, pic.y1], [pic.x0, pic.y1]] as Point[]).map(([x, y]): Point => {
+      const z = m[6]! * x + m[7]! * y + m[8]!;
+      return [(m[0]! * x + m[1]! * y + m[2]!) / z, (m[3]! * x + m[4]! * y + m[5]!) / z];
+    });
+    return { photo: photograph({ data, width: w, height: h, stride: w * 4 }, lid, W, H, table), corners };
+  }
+
+  /** Largest distance of a found corner from the true one, as a share of the photo's long side. */
+  const worst = (found: Point[] | null, corners: Point[]): number =>
+    found ? Math.max(...found.map(([x, y], i) => Math.hypot(x * W - corners[i]![0], y * H - corners[i]![1]))) / W : 1;
+
+  const slant = { tiltX: 16, tiltY: -14, spin: 5 };
+  for (const fades of SIDES) {
+    for (const tilt of [undefined, slant]) {
+      it(`a picture that fades to white at the ${fades}, on a white box${tilt ? ', seen at a slant' : ''}: the whole picture`, () => {
+        const { photo, corners } = boxPhoto({ fades, tilt });
+        // (The strong edges alone leave out the pale part. That is what this is about.)
+        expect(worst(findBoxQuad(cv, photo, 'RGBA'), corners)).toBeGreaterThan(0.05);
+        const before = counters().liveScoped;
+        const found = findBoxPicture(cv, photo, 'RGBA');
+        expect(counters().liveScoped).toBe(before);
+        expect(worst(found, corners)).toBeLessThan(0.005);
+      });
+    }
+  }
+
+  it('a picture that is dark at the left, on a dark box', () => {
+    const { photo, corners } = boxPhoto({ fades: 'left', box: [24, 24, 30], pale: [44, 34, 30], table: [40, 42, 50], line: -35 });
+    expect(worst(findBoxQuad(cv, photo, 'RGBA'), corners)).toBeGreaterThan(0.05);
+    expect(worst(findBoxPicture(cv, photo, 'RGBA'), corners)).toBeLessThan(0.005);
+  });
+
+  it('letters on the box that begin and end right where the picture does are not taken in', () => {
+    const { photo, corners } = boxPhoto({ fades: 'top', letters: true });
+    expect(worst(findBoxPicture(cv, photo, 'RGBA'), corners)).toBeLessThan(0.005);
+  });
+
+  it('a bold line printed round the picture is not taken for its edge', () => {
+    for (const fades of [undefined, 'top', 'left'] as const) {
+      const { photo, corners } = boxPhoto({ fades, line: 130, tilt: slant });
+      const strong = findBoxQuad(cv, photo, 'RGBA');
+      expect(worst(strong, corners)).toBeGreaterThan(0.02);
+      expect(worst(findBoxPicture(cv, photo, 'RGBA'), corners)).toBeLessThan(0.005);
+    }
+  });
+
+  it('a picture with strong edges all round: exactly what findBoxQuad gives', () => {
+    for (const tilt of [undefined, slant]) {
+      const { photo, corners } = boxPhoto({ tilt });
+      const found = findBoxPicture(cv, photo, 'RGBA');
+      expect(found).toEqual(findBoxQuad(cv, photo, 'RGBA'));
+      expect(worst(found, corners)).toBeLessThan(0.01);
+    }
+    // …and without a box round it, on a white table.
+    const corners = project(420, 300, { tiltX: 18, tiltY: -10, spin: 6, z: 800, f: F, W, H, shift: [20, -10] });
+    const photo = photograph(testPicture(560, 400), corners, W, H);
+    expect(findBoxPicture(cv, photo, 'RGBA')).toEqual(findBoxQuad(cv, photo, 'RGBA'));
+  });
+
+  it('gives null for a plain photo', () => {
+    const data = new Uint8ClampedArray(320 * 240 * 4).fill(240);
+    expect(findBoxPicture(cv, { data, width: 320, height: 240, stride: 320 * 4 }, 'RGBA')).toBeNull();
   });
 });

@@ -27,6 +27,7 @@ import {
   findPieces,
   minAreaRect,
   polyAreaCentroid,
+  SEG,
   type FindResult,
   type FoundPiece,
   type FoundRegion,
@@ -126,6 +127,8 @@ export interface ScanMarkerlessResult {
 
 /** Re-run detection when the registered scale differs from the estimate by more than this. */
 export const RESCALE_LIMIT = 0.3;
+/** On a rough table whose scale was only a guess, the pieces are looked for again when the scale measured from their rims is off by more than this. */
+export const ROUGH_AGAIN = 0.025;
 /** Closer-than-usual check: at least this many piece-shaped clumps (each below CLOSE_MAX_AREA × a piece); the new scale is kept when it gives CLOSE_CLUMP_RATIO × the single pieces. */
 export const CLOSE_MIN_CLUMPS = 6;
 export const CLOSE_CLUMP_RATIO = 1.5;
@@ -422,7 +425,20 @@ export function scanMarkerless(cv: Cv, rgba: PixelBuffer, opts: ScanMarkerlessOp
   res = look(res);
   if (res.rough) {
     // On a rough table the first outlines are too small or too big, and so was the scale: measured again from the ones by their rims.
-    const again = measureScale(res.pieces, ppm, pitch, share);
+    const byRims = (r: FindResult) => {
+      const rims = r.pieces.filter((p) => p.rimOnly);
+      return measureScale(rims.length >= SEG.rimMany ? rims : r.pieces, ppm, pitch, share);
+    };
+    let again = byRims(res);
+    // And looked for again at that scale: a rim search goes by a piece's size (M10 part 12: 12 of 15 pieces at 9 px/mm, all at the 8.3 measured then).
+    if (again && !measured && Math.abs(again / ppm - 1) > ROUGH_AGAIN && Math.abs(again / ppm - 1) <= RESCALE_LIMIT) {
+      const alt = look(find(again).res);
+      if (singles(alt) >= singles(res)) {
+        res = alt;
+        ppm = again;
+        again = byRims(res);
+      }
+    }
     if (again && Math.abs(again / ppm - 1) <= RESCALE_LIMIT) {
       res = rescale(res, ppm / again);
       ppm = again;

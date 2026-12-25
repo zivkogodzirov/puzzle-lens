@@ -12,6 +12,7 @@
 import { cvGuard, type Cv } from './loadCv';
 import { withScope } from './scope';
 import { copyRows, type PixelBuffer } from './frameAnalyser';
+import { plainPhoto } from './plainPhoto';
 
 export type Point = [number, number];
 
@@ -261,8 +262,283 @@ export function findBoxQuad(cv: Cv, img: PixelBuffer, order: 'RGBA' | 'BGRA'): P
   );
 }
 
-/** Decodes a photo (the right way up) so its long side is at most `maxSide` px. Worker or page; not Node. */
-export async function decodeAtMost(blob: Blob, size: { width: number; height: number } | null, maxSide: number): Promise<ImageBitmap> {
+/** Longest side of the copy on which the box picture's sides are followed (px); all the lengths below are px of this copy. */
+const FOLLOW_SIDE = 640;
+/** Smallest colour difference (of 255, over red, green and blue together) that counts as a step. A pale sky beside a white box has 18 to 30. */
+const COLOUR_STEP = 6;
+/** What lies outside the picture's edge may differ this much from the box beside the two other edges (light, a shadow), and still be the box. */
+const SAME_BOX = 16;
+/** Share of a side on which the step must be seen: to follow the side at all, and to take a line as the picture's missing edge. */
+const FOLLOW_SHARE = 0.6;
+const EDGE_SHARE = 0.8;
+/** Places looked at along a side. */
+const SIDE_SAMPLES = 32;
+/** Most places at which one side may end, its corner included (a photo of something else than a box could have very many). */
+const MAX_ENDS = 4;
+
+type Colour = [number, number, number];
+type Line = [Point, Point];
+/** A place on a side's line beyond its corner, and the box's colour beside it. */
+interface SideEnd {
+  /** Px beyond the corner. */
+  u: number;
+  box: Colour;
+}
+
+const colourDist = (a: Colour, b: Colour): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const go = (p: Point, way: Point, u: number): Point => [p[0] + way[0] * u, p[1] + way[1] * u];
+const direction = (a: Point, b: Point): Point => {
+  const d = dist(a, b) || 1;
+  return [(b[0] - a[0]) / d, (b[1] - a[1]) / d];
+};
+/** The way out of the picture across the side a → b (corners run clockwise on the photo). */
+const outOf = (way: Point): Point => [way[1], -way[0]];
+
+/** Where two lines cross (null: they run the same way). */
+function crossing([a, b]: Line, [c, d]: Line): Point | null {
+  const r = sub(b, a);
+  const s = sub(d, c);
+  const z = cross2(r, s);
+  return Math.abs(z) < 1e-9 ? null : go(a, r, cross2(sub(c, a), s) / z);
+}
+
+/** The colour `k` px outside (below 0: inside) the side at `p` that runs along `way`, over 5 px along it. Null outside the photo. */
+function colourBeside(img: PixelBuffer, p: Point, way: Point, k: number): Colour | null {
+  const [x, y] = go(p, outOf(way), k);
+  const sum: Colour = [0, 0, 0];
+  for (let j = -2; j <= 2; j++) {
+    const px = Math.round(x + way[0] * j);
+    const py = Math.round(y + way[1] * j);
+    if (px < 0 || py < 0 || px >= img.width || py >= img.height) return null;
+    const i = py * img.stride + px * 4;
+    for (let c = 0; c < 3; c++) sum[c]! += img.data[i + c]! / 5;
+  }
+  return sum;
+}
+
+/**
+ * The step in colour across a side at `p`, and the colour outside. A thin line printed on the box must not count: the outside is the middle
+ * colour of five depths, and the picture has to differ from it at each of three depths.
+ */
+function stepAcross(img: PixelBuffer, p: Point, way: Point): { step: number; outside: Colour } | null {
+  const out = [2, 3, 4, 5, 6].map((k) => colourBeside(img, p, way, k));
+  const inside = [-2, -3, -4].map((k) => colourBeside(img, p, way, k));
+  if (out.includes(null) || inside.includes(null)) return null;
+  const outside = [0, 1, 2].map((c) => out.map((o) => o![c]!).sort((a, b) => a - b)[2]!) as Colour;
+  return { step: Math.min(...inside.map((i) => colourDist(i!, outside))), outside };
+}
+
+/** Share of the side a → b (corners in clockwise order) that has a step with the box outside it. `box`: the box's colour at a and at b, if known. */
+function shareWithStep(img: PixelBuffer, [a, b]: Line, box?: [Colour, Colour]): number {
+  const way = direction(a, b);
+  let n = 0;
+  for (let i = 1; i < SIDE_SAMPLES; i++) {
+    const t = i / SIDE_SAMPLES;
+    const s = stepAcross(img, go(a, sub(b, a), t), way);
+    if (!s || s.step < COLOUR_STEP) continue;
+    if (box && colourDist(s.outside, box[0].map((v, c) => v + (box[1][c]! - v) * t) as Colour) > SAME_BOX) continue;
+    n++;
+  }
+  return n / (SIDE_SAMPLES - 1);
+}
+
+/**
+ * Moves the two ends of a side, `a` along `wayA` and `b` along `wayB`, at most about `reach` px, to where the colour changes most sharply all
+ * along it. One strong spot counts little more than a weak step, so a long pale edge wins over a short dark one. The colours must differ close
+ * to the side and a little further away from it, which they don't beside a thin printed line (`thin`: such a line will do, too).
+ */
+function settleSide(img: PixelBuffer, [a, b]: Line, wayA: Point, wayB: Point, reach: number, thin = false): Line {
+  const sharpness = (p: Point, q: Point): number => {
+    const way = direction(p, q);
+    let sum = 0;
+    for (let i = 1; i < SIDE_SAMPLES; i++) {
+      const at = go(p, sub(q, p), i / SIDE_SAMPLES);
+      const [o1, i1, o3, i3] = [1, -1, 3, -3].map((k) => colourBeside(img, at, way, k));
+      if (o1 && i1 && o3 && i3) sum += Math.min(20, colourDist(o1, i1), thin ? 20 : colourDist(o3, i3));
+    }
+    return sum;
+  };
+  let u = 0;
+  let v = 0;
+  for (const grid of [2, 1, 0.5]) {
+    const r = grid === 2 ? Math.ceil(reach / 2) : 1;
+    let best = -Infinity;
+    const [u0, v0] = [u, v];
+    for (let i = -r; i <= r; i++) {
+      for (let j = -r; j <= r; j++) {
+        // (Of places that look the same, the nearest.)
+        const s = sharpness(go(a, wayA, u0 + i * grid), go(b, wayB, v0 + j * grid)) - 0.01 * (Math.abs(i) + Math.abs(j));
+        if (s <= best) continue;
+        best = s;
+        u = u0 + i * grid;
+        v = v0 + j * grid;
+      }
+    }
+  }
+  return [go(a, wayA, u), go(b, wayB, v)];
+}
+
+/**
+ * Follows a side beyond its corner, along `way` (`clockwise`: that is also the order of the corners), and gives the places where its step in
+ * colour ends: the corner itself first, then every end found further out. A short stretch without a step (a white cloud beside a white box) is
+ * passed over, but not a longer one: the letters on a box often begin right above the picture's corner.
+ */
+function sideEnds(img: PixelBuffer, corner: Point, way: Point, clockwise: boolean, length: number): SideEnd[] {
+  const along: Point = clockwise ? way : [-way[0], -way[1]];
+  const maxGap = Math.max(3, 0.08 * length);
+  const start = stepAcross(img, go(corner, way, -4), along);
+  if (!start) return [];
+  let last: SideEnd = { u: 0, box: start.outside };
+  const ends = [last];
+  for (let u = 1; u <= 2 * length && ends.length < MAX_ENDS; u++) {
+    const s = stepAcross(img, go(corner, way, u), along);
+    if (s && s.step >= COLOUR_STEP) {
+      last = { u, box: s.outside };
+      continue;
+    }
+    if (last.u === u - 1 && last.u > 0) ends.push(last);
+    if (!s || u - last.u > maxGap) break;
+  }
+  return ends;
+}
+
+/** Whether the side lies on a thin line printed on the box: something else on the line itself, and the same plain colour on both sides of it. */
+function onPrintedLine(img: PixelBuffer, [a, b]: Line): boolean {
+  const way = direction(a, b);
+  let n = 0;
+  for (let i = 1; i < SIDE_SAMPLES; i++) {
+    const at = go(a, sub(b, a), i / SIDE_SAMPLES);
+    const [o, l, c, r, p] = [4, 1, 0, -1, -4].map((k) => colourBeside(img, at, way, k));
+    if (!o || !l || !c || !r || !p || colourDist(o, p) >= COLOUR_STEP) continue;
+    if (Math.max(colourDist(l, o), colourDist(c, o), colourDist(r, o)) >= COLOUR_STEP) n++;
+  }
+  return n / (SIDE_SAMPLES - 1) >= FOLLOW_SHARE;
+}
+
+/**
+ * The outline with every side that lies on a line printed round the picture moved in to the picture's own edge: the first line further in that
+ * has a step along nearly all of it, at most 15 % of the way across. Null if no side had to be moved.
+ */
+function offPrintedLines(img: PixelBuffer, quad: Point[]): Point[] | null {
+  let found = false;
+  const lines = quad.map((a, i): Line => {
+    const b = quad[(i + 1) % 4]!;
+    const out = outOf(direction(a, b));
+    const on = settleSide(img, [a, b], out, out, 6, true);
+    if (!onPrintedLine(img, on)) return [a, b];
+    const farA = quad[(i + 3) % 4]!;
+    const farB = quad[(i + 2) % 4]!;
+    const wayA = direction(on[0], farA);
+    const wayB = direction(on[1], farB);
+    const across = Math.min(dist(on[0], farA), dist(on[1], farB));
+    for (let d = 4; d < 0.15 * across; d++) {
+      const line: Line = [go(on[0], wayA, d), go(on[1], wayB, d)];
+      if (shareWithStep(img, line) < FOLLOW_SHARE) continue;
+      const edge = settleSide(img, line, wayA, wayB, 4);
+      if (shareWithStep(img, edge) < EDGE_SHARE) continue;
+      found = true;
+      return edge;
+    }
+    return [a, b];
+  });
+  const corners = lines.map((l, i) => crossing(lines[(i + 3) % 4]!, l));
+  return found && corners.every((p) => p !== null) && !checkQuad(corners) ? corners : null;
+}
+
+/**
+ * The outline `quad` (px of `img`) with those sides moved outward that lie inside the picture. Where a picture is as pale as its box (a sky that
+ * fades to white), or as dark, its edge is too weak for findBoxQuad, which then draws the side through the middle of the picture. But the two
+ * neighbouring sides go on beyond it: there is still a step in colour across them, and it ends exactly where the picture ends. So both are
+ * followed outward, and where they end, a straight step must join them, with the picture on one side of it and on the other the box, in the
+ * colour that it has beside the two neighbours. A thin line printed round the picture has the box on both sides, and outside the box's own edge
+ * lies the table: neither is taken. The first line that fits counts, so a side that is right already stays, and when none has to be moved,
+ * `quad` itself is given back. (If the outline is that printed line, it is first moved in to the picture.)
+ */
+export function growToPicture(img: PixelBuffer, quad: Point[]): Point[] {
+  const inner = offPrintedLines(img, quad);
+  // The sides as straight lines, set exactly on the colour step near them; one without a step along most of it stays as it is and isn't followed.
+  const lines: Line[] = (inner ?? quad).map((a, i, c) => [a, c[(i + 1) % 4]!]);
+  const clear = lines.map((l, i) => {
+    const out = outOf(direction(l[0], l[1]));
+    const on = settleSide(img, l, out, out, 6);
+    if (shareWithStep(img, on) < FOLLOW_SHARE) return false;
+    lines[i] = on;
+    return true;
+  });
+  const moved = [false, false, false, false];
+  // Twice round, because a side that has been moved makes its neighbours longer and can be followed itself.
+  for (let i = 0; i < 8; i++) {
+    if (i === 4 && !moved.includes(true)) break;
+    const s = i % 4;
+    const before = (s + 3) % 4;
+    const after = (s + 1) % 4;
+    if (moved[s] || !clear[before] || !clear[after]) continue;
+    // The side's two corners on its neighbours' lines, and the way on from there.
+    const [farA, a] = lines[before]!;
+    const [b, farB] = lines[after]!;
+    const wayA = direction(farA, a);
+    const wayB = direction(farB, b);
+    const lengthA = dist(farA, a);
+    const lengthB = dist(farB, b);
+    const endsB = sideEnds(img, b, wayB, false, lengthB);
+    const pairs = sideEnds(img, a, wayA, true, lengthA).flatMap((x) => endsB.map((y) => [x, y] as const));
+    pairs.sort((p, q) => p[0].u + p[1].u - q[0].u - q[1].u);
+    for (const [x, y] of pairs) {
+      const line = settleSide(img, [go(a, wayA, x.u), go(b, wayB, y.u)], wayA, wayB, 6);
+      if (shareWithStep(img, line, [x.box, y.box]) < EDGE_SHARE) continue;
+      // (findBoxQuad's own outline is up to 3 px beside the picture's edge.)
+      const beyond = Math.max(dist(farA, line[0]) - lengthA, dist(farB, line[1]) - lengthB);
+      if (beyond > Math.max(4, 0.02 * Math.max(lengthA, lengthB))) {
+        lines[s] = line;
+        lines[before] = [farA, line[0]];
+        lines[after] = [line[1], farB];
+        clear[s] = moved[s] = true;
+      }
+      break;
+    }
+  }
+  if (!inner && !moved.includes(true)) return quad;
+  // Each side once more over its full length; the corners are where they cross.
+  const full = lines.map((l, i) => {
+    const out = outOf(direction(l[0], l[1]));
+    return clear[i] ? settleSide(img, l, out, out, 2) : l;
+  });
+  const corners = full.map((l, i) => crossing(full[(i + 3) % 4]!, l));
+  const inPhoto = (p: Point | null): p is Point => !!p && p[0] >= -1 && p[1] >= -1 && p[0] <= img.width && p[1] <= img.height;
+  return corners.every(inPhoto) && !checkQuad(corners) ? corners : quad;
+}
+
+/**
+ * A first guess of the box picture's corners, like findBoxQuad, which looks only for strong edges; then the sides that it drew through the
+ * middle of the picture, because the picture fades into its box there, are moved out to the picture's edge (growToPicture).
+ */
+export function findBoxPicture(cv: Cv, img: PixelBuffer, order: 'RGBA' | 'BGRA'): Point[] | null {
+  const quad = findBoxQuad(cv, img, order);
+  if (!quad) return null;
+  return cvGuard(cv, () =>
+    withScope((s) => {
+      const src = s.keep(new cv.Mat(img.height, img.width, cv.CV_8UC4));
+      copyRows(src, img, 4);
+      const scale = Math.min(1, FOLLOW_SIDE / Math.max(img.width, img.height));
+      let small = src;
+      if (scale < 1) {
+        small = s.keep(new cv.Mat());
+        cv.resize(src, small, new cv.Size(Math.round(img.width * scale), Math.round(img.height * scale)), 0, 0, cv.INTER_AREA);
+      }
+      const W = small.cols as number;
+      const H = small.rows as number;
+      // (RGBA or BGRA makes no difference: only distances between colours are used.)
+      const found = quad.map(([x, y]) => [x * W - 0.5, y * H - 0.5] as Point);
+      const grown = growToPicture({ data: small.data as Uint8Array, width: W, height: H, stride: W * 4 }, found);
+      if (grown === found) return quad;
+      return grown.map(([x, y]) => [Math.min(1, Math.max(0, (x + 0.5) / W)), Math.min(1, Math.max(0, (y + 0.5) / H))] as Point);
+    }),
+  );
+}
+
+/** Decodes a photo (the right way up, without its gain map) so its long side is at most `maxSide` px. Worker or page; not Node. */
+export async function decodeAtMost(photo: Blob, size: { width: number; height: number } | null, maxSide: number): Promise<ImageBitmap> {
+  const blob = await plainPhoto(photo);
   if (!size) {
     const probe = await createImageBitmap(blob);
     if (Math.max(probe.width, probe.height) <= maxSide) return probe;
